@@ -470,8 +470,10 @@ the deploy's checks pass (a release without a deploy: right after the release). 
   is closed as above (`## Summary` with each row's merge SHA, `integration: covered by the release <tag>`,
   `Release: <tag> (<date>)`), provided nothing is left open and `context/changes/` holds only its README; otherwise
   it stays and the run names the gate that held it;
-- a roadmap closed before the release (the newest archived one without a `Release:` line) gets the same settling and
-  its `Release: <tag> (<date>)` line, so its pre-release steps leave the owner queue.
+- every roadmap closed before the release (each archived one after the newest that records a release, without a
+  `Release:` line itself) gets the same settling and its `Release: <tag> (<date>)` line, so its pre-release steps
+  leave the owner queue. Several roadmaps closed before one release are all settled by it, in the same commit.
+  Archives are ordered by date, then by the same-day suffix (`<date>-roadmap.md` before `-2`, `-3`).
 
 A re-run commits nothing; `--dry-run` prints the diff. The package-update routine never runs it: it never
 releases (routines/package-updates.md). `portfolio` flags a project whose forge release is not older than its rows still
@@ -914,8 +916,8 @@ spelling.
 The schema ships with the package: `skills/softure-doctor/references/state.schema.json`.
 
 **`owner_queue`** is the one list of what waits for the owner, built only from what is live: the main roadmap, the
-queued roadmaps, the open changes, and the pre-release steps of the newest closed roadmap until its release is
-recorded, and the owner work the package-update routine records in `context/workflow.json`:
+queued roadmaps, the open changes, and the pre-release steps of the roadmaps closed before their release until it
+is recorded, and the owner work the package-update routine records in `context/workflow.json`:
 
 | `kind` | Comes from |
 | --- | --- |
@@ -932,8 +934,11 @@ The idle placeholder `roadmap.md` (`status: idle` or `roadmap: none`) is no acti
 roadmaps still has owner steps: its open `## Owner decisions and checks` and `## Before the next release` entries
 feed `owner_queue` like the main roadmap's, so a cockpit issue can answer them by `id` (§8.6).
 
-An archived roadmap contributes nothing, with one exception: the newest one, while its `## Summary` records no
-`Release:` line, contributes its open `## Before the next release` steps (the close comes before the release, §5.2).
+An archived roadmap contributes nothing, with one exception: every archived roadmap after the newest one whose
+`## Summary` records a `Release:` line, while it records none itself, contributes its open `## Before the next
+release` steps (the close comes before the release, §5.2; several roadmaps can close before one release). When no
+archived roadmap records a release yet, only the newest one counts. Archives are ordered by date, then by the
+same-day suffix (`<date>-roadmap.md`, `-2`, `-3`).
 An unticked entry in any other archived roadmap, and any unticked `## Owner decisions and checks` entry in an archived
 roadmap, is history to settle (the doctor's `archived-roadmap-open-checks`), not something that waits for the owner.
 Entries from open changes are refreshed on every write and never make the file stale, like `open_changes`. `source` is the file, `#`, and the heading; `item` the roadmap ID the entry names;

@@ -10,8 +10,10 @@ touching git; `wt-roadmap.py` builds the commit. What a release settles (WORKFLO
   steps, of a carried item (or of no item) are ticked `— done: <tag>`;
 - the live roadmap, once every row is `done` (or `dropped`) and its header orders "Archive roadmap: at the end", is
   closed: `## Summary` (merge SHA per row), the `Release:` line, moved to `foundation/archive/<date>-roadmap.md`;
-- a roadmap closed before its release (the newest archived one without a `Release:` line) gets the same settling and
-  its `Release: <tag> (<date>)` line, so the owner queue stops reading its pre-release steps.
+- every roadmap closed before its release (each archived one after the newest that records a release, without a
+  `Release:` line itself) gets the same settling and its `Release: <tag> (<date>)` line once nothing in it waits for
+  a release any more, so the owner queue stops reading its pre-release steps. Several roadmaps closed before one
+  release are all settled by it, in one commit.
 """
 from __future__ import annotations
 
@@ -222,14 +224,35 @@ def archive_path(exists: Callable[[str], bool], today: str) -> str:
     return path
 
 
-def pending_release(read: Callable[[str], str | None], listdir: Callable[[str], list[tuple[str, bool]]]) -> str | None:
-    """The newest archived roadmap with rows whose `## Summary` records no release yet."""
+def archive_order_key(path: str) -> tuple[str, int, str]:
+    """Sort key of an archived roadmap: its date, then the numeric suffix of a same-day archive.
+
+    One day's archives are `<date>-roadmap.md`, `<date>-roadmap-2.md`, `<date>-roadmap-3.md` (`archive_path`); a plain
+    name sort puts `<date>-roadmap.md` last (`.` sorts after `-`), although it was closed first.
+    """
+    name = path.rsplit("/", 1)[-1]
+    match = re.match(r"^(?P<date>\d{4}-\d{2}-\d{2})-roadmap(?:-(?P<n>\d+))?\.md$", name)
+    if match:
+        return match["date"], int(match["n"] or 1), ""
+    return name[:10], 1, name
+
+
+def pending_releases(read: Callable[[str], str | None], listdir: Callable[[str], list[tuple[str, bool]]]) -> list[str]:
+    """Archived roadmaps closed before their release, oldest first.
+
+    Every archived roadmap with rows after the newest one whose `## Summary` records a release, and without such a
+    line itself. When no archived roadmap records a release yet (archives older than the `Release:` line), only the
+    newest one counts.
+    """
     paths = [f"{ARCHIVE_DIR}/{name}" for name, is_dir in listdir(ARCHIVE_DIR)
              if not is_dir and ARCHIVED_ROADMAP_RE.match(name)]
-    paths = [path for path in sorted(paths) if rows((read(path) or "").splitlines(keepends=True))]
-    if not paths or has_release_line(read(paths[-1]) or ""):
-        return None
-    return paths[-1]
+    paths = [path for path in sorted(paths, key=archive_order_key)
+             if rows((read(path) or "").splitlines(keepends=True))]
+    flags = [has_release_line(read(path) or "") for path in paths]
+    if True not in flags:
+        return paths[-1:] if paths and not flags[-1] else []
+    last = len(flags) - 1 - flags[::-1].index(True)
+    return paths[last + 1:]
 
 
 def settle(read: Callable[[str], str | None], listdir: Callable[[str], list[tuple[str, bool]]],
@@ -239,8 +262,7 @@ def settle(read: Callable[[str], str | None], listdir: Callable[[str], list[tupl
     changes: dict[str, str | None] = {}
     report: list[str] = []
 
-    pending = pending_release(read, listdir)
-    if pending:
+    for pending in pending_releases(read, listdir):
         old = read(pending) or ""
         new, settled = settle_text(old, carried, tag)
         carries = any(cid in carried for _, _, cid in rows(old.splitlines(keepends=True)))

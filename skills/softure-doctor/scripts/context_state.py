@@ -429,18 +429,38 @@ def released(text: str) -> bool:
     return any(RELEASE_LINE_RE.match(line.strip()) for line in sections(text).get("Summary", []))
 
 
+def archive_order_key(path: str) -> tuple[str, int, str]:
+    """Sort key of an archived roadmap: its date, then the numeric suffix of a same-day archive.
+
+    One day's archives are `<date>-roadmap.md`, `<date>-roadmap-2.md`, `<date>-roadmap-3.md`; a plain name sort puts
+    `<date>-roadmap.md` last (`.` sorts after `-`), so it would count as the newest although it was closed first.
+    """
+    name = path.rsplit("/", 1)[-1]
+    match = re.match(r"^(?P<date>\d{4}-\d{2}-\d{2})-roadmap(?:-(?P<n>\d+))?\.md$", name)
+    if match:
+        return match["date"], int(match["n"] or 1), ""
+    return name[:10], 1, name
+
+
 def archived_roadmap_files(reader) -> list[str]:
     """Archived roadmaps (`<date>-roadmap*.md` in foundation/archive/), oldest first."""
-    return _roadmap_files(reader, ARCHIVE_ROADMAPS_DIR, r"^\d{4}-\d{2}-\d{2}-roadmap.*\.md$")
+    return sorted(_roadmap_files(reader, ARCHIVE_ROADMAPS_DIR, r"^\d{4}-\d{2}-\d{2}-roadmap.*\.md$"),
+                  key=archive_order_key)
 
 
-def pending_release_roadmap(reader) -> str | None:
-    """The newest archived roadmap when its release is not recorded yet: its pre-release steps are live."""
+def pending_release_roadmaps(reader) -> list[str]:
+    """Archived roadmaps closed before their release, oldest first: their pre-release steps are live.
+
+    Every archived roadmap with rows after the newest one whose `## Summary` records a release, and without such a
+    line itself: several roadmaps closed before one release all wait for it. When no archived roadmap records a
+    release yet (archives older than the `Release:` line), only the newest one counts.
+    """
     paths = [path for path in archived_roadmap_files(reader) if roadmap_rows(reader.read(path) or "")]
-    if not paths:
-        return None
-    newest = paths[-1]
-    return None if released(reader.read(newest) or "") else newest
+    flags = [released(reader.read(path) or "") for path in paths]
+    if True not in flags:
+        return paths[-1:] if paths and not flags[-1] else []
+    last = len(flags) - 1 - flags[::-1].index(True)
+    return paths[last + 1:]
 
 
 def _handoff_entries(path: str, text: str, item: str | None, since: str) -> list[dict]:
@@ -568,8 +588,7 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
         # (WORKFLOW §12.1). Only its own owner entries block work.
         owner_queue += _owner_entries(path, text, rows, meta.get("updated") or today)
 
-    pending = pending_release_roadmap(reader)
-    if pending:
+    for pending in pending_release_roadmaps(reader):
         text = reader.read(pending) or ""
         meta = frontmatter(text)
         owner_queue += _owner_entries(pending, text, roadmap_rows(text),
