@@ -77,10 +77,18 @@ Read all of them before reading the code. Note which rules are relevant to the t
    - **UI:** accessibility (labels, roles, focus), user-visible text through the project's
      message layer, design tokens instead of raw values.
    - **Reuse:** a SOFTURE module or an existing helper that already does this (WORKFLOW §10).
+   - **Dependencies** (whenever the project has a `package.json`, whatever the diff touches): run
+     `npx softure-skills doctor --audit` (`npm audit --audit-level=high` when the installed skills predate
+     `--audit`; the package manager's own audit when the doctor names another lockfile). Every package it reports
+     at `high` or `critical` is a **Critical** finding, cited `npm audit` with the advisory link, located at the
+     lockfile, with the fix it names (the version to bump to). An advisory in a dependency the diff did not touch
+     is still reported: it ships with this change. When the audit cannot tell (exit 75), say why under the header,
+     never "clean".
 4. Grade each finding:
    - **Critical**: a bug, a security hole, data loss, or a broken contract (an API, a schema, a
      public type other code relies on). Must be fixed before merge. Cite the rule when there is
-     one; a reproducible defect stands on its evidence.
+     one; a reproducible defect stands on its evidence. A high or critical dependency advisory
+     is always Critical.
    - **Warning**: breaks a cited rule (convention, lesson, architecture test) without an
      immediate defect. Should be fixed; does not block on its own.
    - **Suggestion**: an improvement without a rule behind it. Label it as taste.
@@ -111,7 +119,7 @@ Read all of them before reading the code. Note which rules are relevant to the t
 # Code review: <scope>
 
 Rules read: AGENTS.md (project sections, softure block), lessons L-001…L-0NN, eslint config ·
-Files: N reviewed, M skipped (generated) · Gates: ✓/✗ (when run)
+Files: N reviewed, M skipped (generated) · Gates: ✓/✗ (when run) · Audit: none at high or critical | N advisories | unknown: <why>
 
 **Verdict: REQUEST CHANGES** (one line why)
 
@@ -163,6 +171,7 @@ behaviour visible to users.
 - [ ] Existing helpers and SOFTURE modules checked before flagging duplication.
 - [ ] Every finding has a location, a severity and a concrete fix; the verdict is exactly one line.
 - [ ] Gates run after any applied fix.
+- [ ] The dependency audit ran; every high or critical advisory is a Critical finding.
 
 ## Anti-patterns
 

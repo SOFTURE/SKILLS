@@ -11,7 +11,7 @@ description: >
   agent settles to zero. Use in CI, before an archive or roadmap commit, or when the user says
   "check the context", "run the doctor", "what waits for me", "refresh the state", "clean up the
   history", "sweep the doctor to zero".
-argument-hint: "[doctor [--fix [--write] | --sweep | --baseline | --protection] | state write|print|check] [--root <dir>] [--json] [--staged]"
+argument-hint: "[doctor [--fix [--write] | --sweep | --baseline | --protection | --audit] | state write|print|check] [--root <dir>] [--json] [--staged]"
 allowed-tools:
   - Read
   - Bash
@@ -29,6 +29,7 @@ backlog), §5.2 (closing a roadmap), §6 (Progress). Two scripts next to this fi
 | `python3 <S>/doctor.py --sweep [--json]` | every remaining failure as a worklist entry with evidence pointers; read-only |
 | `python3 <S>/doctor.py --baseline` | last resort only: accept today's failures in `context/doctor-baseline.json`; it only shrinks |
 | `python3 <S>/doctor.py --protection [--json]` | asks the forge (`gh`, read-only) whether the main branch requires every pull-request CI job before a merge, administrators included (`FAIL main-checks-not-required` per gap); exit 75 when it cannot tell. Same as `npx softure-skills doctor --protection` |
+| `python3 <S>/doctor.py --audit [--json]` | asks the registry (`npm audit --audit-level=high`) for high or critical advisories in any dependency, not only `@softure-ai/*` (`FAIL dependency-advisory <lockfile>: <package> <severity> …; fix: <how>` per package); exit 75 when it cannot tell (no npm lockfile, the registry unreachable). Same as `npx softure-skills doctor --audit` |
 | `python3 <S>/context_state.py write` | regenerate `context/state.json` from the working tree |
 | `python3 <S>/context_state.py write --staged` | regenerate it from what is staged, and stage it (use right before a commit) |
 | `python3 <S>/context_state.py print` / `check` | show it / exit 1 when it is missing or stale |
@@ -50,6 +51,10 @@ backlog), §5.2 (closing a roadmap), §6 (Progress). Two scripts next to this fi
 - **`softure-init`**, and whenever a red check reached the main branch through a merge: `doctor --protection`.
   It is not part of the CI run (a CI token cannot read branch protection); a gap goes to the owner, who turns on
   the required checks (classic protection with "include administrators", or a ruleset with an empty bypass list).
+- **The package-update routine and `softure-code-review`:** `doctor --audit`. Every high or critical advisory is
+  bumped (the routine) or a Critical finding (the review). It is not part of the default run or the
+  `context-doctor` job: its answer depends on the registry, not on the commit. A project that wants it in CI adds a
+  job of its own (`npx softure-skills doctor --audit`).
 - **`softure-archive`** (on the main branch) and **`softure-roadmap`** (record, `--queue`, `--promote`,
   `--close`): `context_state.py write --staged` right before the commit, then `doctor.py`; each fixes
   what it owns and names the rest in its report.

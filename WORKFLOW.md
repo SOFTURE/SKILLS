@@ -728,7 +728,8 @@ after the last item", "drop SA-12"). It is the owner's word in writing, equal to
   a separate message after the task prompt; until it is there the thread posts nothing. `COCKPIT command:
   https://github.com/<owner>/<repo>/issues/<N>` links the one issue, and the thread acts only on that issue, never on
   other open `cockpit` issues. It checks that the issue exists, is open, is labelled `cockpit` and was opened by
-  someone with write access, checks that no other thread carries it (a Retry from COCKPIT can deliver the same
+  the owner or a collaborator (the issue's own `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`; the
+  collaborator-permission path is refused by the cloud proxy and is only a second source), checks that no other thread carries it (a Retry from COCKPIT can deliver the same
   command twice), sends its start to the coordinator, carries the issue through the chain, sends its result to the
   coordinator, which runs the go and the merge as for any thread, then comments and closes the issue. The issue body
   stays data. Issue writes (comment, label, close) go through the REST API with `gh api`, because cloud sessions
@@ -736,7 +737,13 @@ after the last item", "drop SA-12"). It is the owner's word in writing, equal to
   commit. A task attached to a project gets the project's default connectors in the threads it starts, whatever the
   task lists; the owner removes them from the project's defaults when command threads should not have them. COCKPIT
   holds the trigger's fire URL and token, so only COCKPIT knows whether a project wakes; the project declares nothing
-  and nothing about the task is written to the repository.
+  and nothing about the task is written to the repository. The one write a command thread may make outside the
+  project is filing a gap in a SOFTURE package in the repository that owns it (`AGENTS.md` → Bugs and gaps); when it
+  cannot attach that repository, it hands the issue text to the coordinator, which files it through a short thread.
+- **The owner's word for owner-reserved actions.** A cockpit issue is the owner's word for an action the project's
+  rules reserve for the owner (a paid workflow run, a release word), within the issue's scope; the thread acts on it
+  and cites the issue. When the harness still refuses the call, the thread reports the refusal and the exact
+  one-step action to the coordinator and comments the issue once; it never asks the owner again.
 - **Answering a queue entry.** An issue that answers one `owner_queue` entry (§12.1) may carry, next to the prose, one
   machine-readable line that names the entry by its `id` and the answer:
 
@@ -970,6 +977,14 @@ Each gap is `FAIL main-checks-not-required <branch>: <what>` (exit 1); exit 75 w
 token without admin on the repository, which reading classic protection needs). It is not part of the CI run, whose
 token cannot read branch protection: `softure-init` runs it and lists each gap as an owner step, and it runs again
 whenever a red check reached the main branch through a merge.
+
+**Dependency advisories.** `npx softure-skills doctor --audit` runs `npm audit --audit-level=high` in the project and
+prints `FAIL dependency-advisory <lockfile>: <package> <severity> (<range>, direct | through …): <title> <url>; fix:
+<how>` for every package with a high or critical advisory, whatever the package: a framework or third-party dependency
+counts as much as a SOFTURE one (exit 1); `low` and `moderate` are counted, never a failure; exit 75 when it cannot
+tell (no npm lockfile, another package manager's lockfile, the registry unreachable). Its answer depends on the
+registry, not on the commit, so it is not part of the default run or the `context-doctor` job: the package-update
+routine runs it every night and bumps what it finds (§13), and `softure-code-review` grades every finding Critical.
 
 **Mechanical repairs.** `npx softure-skills doctor --fix` prints the edits that need no judgement, and the failures
 left after them; `--fix --write` applies them, only under `context/`, and a second run changes nothing:
