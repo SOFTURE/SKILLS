@@ -9,6 +9,9 @@
     doctor.py --protection [--json]       asks the forge through `gh` whether the main branch requires every
                                           pull-request CI job before a merge, administrators included
                                           (`main-checks-not-required`); exit 75 when it cannot tell
+    doctor.py --audit [--json]            asks the registry through `npm audit` for high or critical advisories in
+                                          any dependency (`dependency-advisory`); exit 75 when it cannot tell;
+                                          see dependency_audit.py
     npx softure-skills doctor [...]      (the same, from the installed package)
 
 Adopting projects run it in a CI job named `context-doctor`, documentation-only changes included (that is where the
@@ -78,6 +81,7 @@ import sys
 sys.dont_write_bytecode = True  # no __pycache__ inside the consumer's .claude/skills
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci_config  # noqa: E402
+import dependency_audit  # noqa: E402
 from context_state import (  # noqa: E402
     ARCHIVE_ROADMAPS_DIR, CHANGES_DIR, OWNER_SECTION, QUEUED_DIR, RELEASE_SECTION, ROADMAP_PATH, STATE_PATH,
     WORKFLOW_PATH, FsReader, frontmatter, open_checkboxes, parse_status, pending_release_roadmap, quiet_broken_pipe, roadmap_rows,
@@ -845,12 +849,13 @@ def main(argv: list[str] | None = None) -> int:
     no_forge = _take(args, "--no-forge")
     do_baseline = _take(args, "--baseline")
     do_protection = _take(args, "--protection")
+    do_audit = _take(args, "--audit")
     root = None
     if "--root" in args:
         k = args.index("--root")
         root = os.path.abspath(args[k + 1])
         del args[k:k + 2]
-    if args or (write and not fix) or sum((fix, do_sweep, do_baseline, do_protection)) > 1 or (no_forge and not do_sweep):
+    if args or (write and not fix) or sum((fix, do_sweep, do_baseline, do_protection, do_audit)) > 1 or (no_forge and not do_sweep):
         print(__doc__, file=sys.stderr)
         return 2
     top = subprocess.run(["git", "-C", root or os.getcwd(), "rev-parse", "--show-toplevel"],
@@ -862,6 +867,8 @@ def main(argv: list[str] | None = None) -> int:
     if do_protection:
         branches = ci_config.main_branches_from(reader)
         return ci_config.protection_main(root, branches[0] if len(branches) == 1 else None, as_json)
+    if do_audit:
+        return dependency_audit.audit_main(root, as_json)
     if not reader.exists("context"):
         if as_json:
             print(json.dumps({"root": root, "failures": [], "notes": ["no context/ directory"]}, indent=2))

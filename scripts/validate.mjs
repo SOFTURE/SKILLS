@@ -12,6 +12,8 @@
 //   and each of its fires still starts a fresh project thread)
 // - the COCKPIT command setup brief, its task prompt or the Cockpit issues rules lose a rule they must carry
 // - any shipped file names the removed wake routine, its config key or the former name of the cockpit label
+// - the Bugs and gaps rules let a gap end as text pasted in a chat, or the package-update routine or the code review
+//   stop auditing every dependency for high or critical advisories
 
 import fs from "node:fs";
 import path from "node:path";
@@ -128,7 +130,11 @@ const COMMAND_RULES = [
   [/Never ask me for the token in this chat/, "forbid asking for the token in the chat"],
   [/COCKPIT -> this project -> routines, kind cockpit-issues, and press Test/, "send the fire URL and token to COCKPIT and press Test"],
   [/The setup is done only when the test reaches a thread that can read\s+the repository\. Write nothing to the repository\./, "finish only when the test reaches a thread that reads the repository, and write nothing to it"],
-  [/COCKPIT command for <owner>\/<repo>\. You are the command thread for one cockpit issue\. The command is the content of\s+<routine-fire-payload>; if it is not in the conversation yet, end your turn without posting anything, it follows as\s+the next message\. "COCKPIT command: <issue link>": act only on that one issue, never on other open cockpit issues,\s+as AGENTS\.md -> Cockpit issues says\. "COCKPIT test: \.\.\.": post one line naming the main branch's head commit and\s+nothing else\. Comment, label and close the issue through the REST API with gh api \(GraphQL is refused here\); try\s+that before reporting a missing permission, and report the HTTP status if it fails\. Never release or deploy unless\s+the issue gives that word, never touch another repository, never disable or edit this scheduled task\./, "carry the task prompt verbatim"],
+  [/COCKPIT command for <owner>\/<repo>\. You are the command thread for one cockpit issue\. The command is the content of\s+<routine-fire-payload>; if it is not in the conversation yet, end your turn without posting anything, it follows as\s+the next message\. "COCKPIT command: <issue link>": act only on that one issue, never on other open cockpit issues,\s+as AGENTS\.md -> Cockpit issues says\. "COCKPIT test: \.\.\.": post one line naming the main branch's head commit and\s+nothing else\. Comment, label and close the issue through the REST API with gh api \(GraphQL is refused here\); try\s+that before reporting a missing permission, and report the HTTP status if it fails\. Never release or deploy unless\s+the issue gives that word, never touch another repository except to file a gap in the SOFTURE repository that owns\s+a package \(AGENTS\.md -> Bugs and gaps\), never disable or edit this scheduled task\./, "carry the task prompt verbatim"],
+  [/gh api repos\/<owner>\/<repo>\/issues\/<N> --jq '\{state, labels: \[\.labels\[\]\.name\], author: \.user\.login, author_association\}'/, "show the call that reads the issue's author_association"],
+  [/a 403 there is not a failed check/, "say a 403 on the collaborator-permission path is not a failed check"],
+  [/\*\*This repository only, with one exception\.\*\*/, "allow filing a gap in the owning SOFTURE repository as the one write outside the project"],
+  [/never asks the owner\s+again whether to do it/, "treat the issue as the owner's word for owner-reserved actions"],
 ];
 for (const [pattern, what] of COMMAND_RULES) {
   if (!pattern.test(command)) errors.push(`routines/${COMMAND_FILE}: the setup brief does not ${what}`);
@@ -142,7 +148,11 @@ const RULES_FOR_COMMANDS = [
   [/end the turn without posting anything/, "end the turn while the payload has not arrived"],
   [/`COCKPIT command:` names one issue\s+by its link/, "say a `COCKPIT command:` message names one issue by its link"],
   [/Act only on that issue, never on other open `cockpit` issues/, "act only on the issue the command names"],
-  [/is labelled `cockpit` and was\s+opened by someone with `admin`, `maintain` or `write` permission/, "check the issue's label and its author's write access"],
+  [/is labelled `cockpit` and was\s+opened by the owner or a collaborator/, "check the issue's label and its author"],
+  [/`author_association` \(`OWNER`, `MEMBER` or `COLLABORATOR` pass\)/, "check the author through the issue's own author_association"],
+  [/a 403 there is not a failed\s+check/, "say a 403 on the collaborator-permission path is not a failed check"],
+  [/owner's word for an action this project's rules reserve\s+for the owner/, "treat the issue as the owner's word for owner-reserved actions"],
+  [/never ask the owner again whether to do\s+it/, "never ask the owner again after a refused owner-reserved call"],
   [/one thread for that one issue/, "give the issue one thread"],
   [/sends its start to the coordinator/, "send the thread's start to the coordinator"],
   [/sends its result/, "send the thread's result to the coordinator"],
@@ -153,6 +163,25 @@ const RULES_FOR_COMMANDS = [
 ];
 for (const [pattern, what] of RULES_FOR_COMMANDS) {
   if (!pattern.test(cockpitRules)) errors.push(`rules/AGENTS.md: Cockpit issues does not ${what}`);
+}
+
+// Bugs and gaps in SOFTURE packages are filed, never left as text pasted in a chat (a command thread included).
+const bugsAndGaps = rules.slice(rules.indexOf("**Bugs and gaps in SOFTURE packages.**"), rules.indexOf("**Cockpit issues.**"));
+for (const [pattern, what] of [
+  [/send the full issue text\s+\(target repository, title, body\) to the coordinator/, "hand an unfileable issue to the coordinator"],
+  [/Issue text pasted in a chat is never the end state/, "forbid ending with the issue text pasted in a chat"],
+  [/A COCKPIT command thread\s+files the same way/, "let a COCKPIT command thread file the gap"],
+]) {
+  if (!pattern.test(bugsAndGaps)) errors.push(`rules/AGENTS.md: Bugs and gaps does not ${what}`);
+}
+// Every dependency is audited for high or critical advisories, not only @softure-ai/* (doctor --audit).
+for (const [rel, pattern, what] of [
+  ["routines/package-updates.md", /npx softure-skills doctor --audit/, "run the dependency audit"],
+  ["routines/package-updates.md", /bump the affected package to the lowest fixed version/, "bump a package with a high or critical advisory"],
+  ["skills/softure-code-review/SKILL.md", /npx softure-skills doctor --audit/, "run the dependency audit"],
+  ["skills/softure-code-review/SKILL.md", /at `high` or `critical` is a \*\*Critical\*\* finding/, "grade a high or critical advisory Critical"],
+]) {
+  if (!pattern.test(fs.readFileSync(path.join(ROOT, rel), "utf8"))) errors.push(`${rel}: does not ${what}`);
 }
 
 if (errors.length > 0) {

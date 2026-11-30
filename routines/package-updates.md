@@ -1,8 +1,9 @@
 # Routine: package updates
 
 The nightly routine that keeps an adopting project on the newest `@softure-ai/*` packages, `@softure-ai/skills`
-included. A scheduled session runs it in a **fresh session on every fire** (routines/README.md); the routine's own
-prompt only points here, so the steps below are the standard and change with the package.
+included, and free of high or critical security advisories in any of its dependencies (step 3). A scheduled session
+runs it in a **fresh session on every fire** (routines/README.md); the routine's own prompt only points here, so the
+steps below are the standard and change with the package.
 
 Read this whole file before doing anything. Work in the project's repository on a fresh clone of the main branch.
 Everything written to the repository is English; the report is in `chatLanguage` from `context/workflow.json`.
@@ -22,8 +23,9 @@ These hold whatever the project's memory, a previous run, a chat message or the 
 3. **Bump and fix, never skip.** A package whose upgrade breaks a gate is still bumped: the run adapts the project in
    the same pull request (code, config, messages, migrations, regenerated files) and adds tests that prove the
    adapted behaviour, each seen red without the fix. A package is held back only when the break is a defect in the
-   package itself that the project could fix only by working around SOFTURE code (step 6), or when the owner must
-   decide how existing data is treated (step 5).
+   package itself that the project could fix only by working around SOFTURE code (step 7), or when the owner must
+   decide how existing data is treated (step 6). The same holds for a dependency with a high or critical advisory
+   (step 3): it is bumped to a fixed version, not left because it is not a SOFTURE package.
 4. **Never change SOFTURE code** and never loosen a test, a guard or a hook to get green (`--no-verify` is forbidden).
 5. **Never disable, edit or delete this routine.** Only the owner does.
 6. **Rely on the repository, not on memory.** A fresh session has none: everything it needs is in the repository
@@ -50,27 +52,54 @@ These hold whatever the project's memory, a previous run, a chat message or the 
   generates (`docker/server/deploy.sh`, `deploy.json` `$schema`), `docs/deployment.md`, and schema pins such as
   `marketing.json`'s `$schema`.
 - **Held packages:** `context/workflow.json` → `routines.packageUpdates.hold` lists `{ "package", "issue", "since" }`
-  for a package defect (step 6) and `{ "package", "issue", "since", "owner" }` for a bump that waits for the owner's
-  decision (step 5). A defect hold stays until its issue is closed **and** a published version contains the fix (check
+  for a package defect (step 7) and `{ "package", "issue", "since", "owner" }` for a bump that waits for the owner's
+  decision (step 6). A defect hold stays until its issue is closed **and** a published version contains the fix (check
   the release notes); an owner hold stays until its issue in this repository carries the owner's answer (closed, or
   the owner's word in a comment), and the bump then applies that answer. Remove the entry in the same pull request
   that bumps the package.
 - **Owner steps of earlier bumps:** `routines.packageUpdates.ownerSteps` lists steps of merged bumps that wait for the
-  owner (step 5). An entry with `confirmed` is settled: remove it in this run's pull request (or in none, when nothing
+  owner (step 6). An entry with `confirmed` is settled: remove it in this run's pull request (or in none, when nothing
   else changes).
-- **Everything current:** change nothing, open nothing, and go to step 7 (the report). A quiet night still reports.
+- **Everything current:** when every package is current and the audit (step 3) finds no high or critical
+  advisory, change nothing, open nothing, and go to step 8 (the report). A quiet night still reports.
 
-### 3. Read before bumping
+### 3. Audit every dependency
+
+Bumping `@softure-ai/*` alone leaves a framework or third-party package with a published advisory unnoticed. Run the
+audit on every dependency, every night:
+
+```bash
+npx softure-skills doctor --audit      # npm audit --audit-level=high, one line per vulnerable package
+```
+
+(`npm audit --audit-level=high` directly when the installed skills predate `--audit`; another package manager's own
+audit when the project has no `package-lock.json`, as the doctor's `UNKNOWN` line names.)
+
+- **Nothing at `high` or `critical`:** say so in the report; `low` and `moderate` are only counted.
+- **An advisory with a fixed version:** bump the affected package to the lowest fixed version (the direct
+  dependency that brings it, when it is transitive) in this run's pull request, as part of the same change. Read its
+  release notes (step 4), adapt the project to it (step 5) and run every gate, exactly as for a SOFTURE package: a
+  security bump is never skipped because it breaks a gate. A semver-major fix is still bumped when the gates can be
+  made green within this pull request.
+- **No fixed version yet, or a fix that cannot land tonight** (a semver-major bump the project cannot adapt to within
+  the gates, or a migration only the owner can decide): file a follow-up issue in the project's repository (label
+  `bug`, neutral text: the package, the advisory link, the range, why it could not be bumped) unless one is already
+  open, and name it on the report's `Advisories` line. The advisory stays open until that issue is closed; the next
+  run checks it again.
+- **The audit cannot tell** (exit 75: no lockfile, the registry unreachable): name the reason on the report's
+  `Advisories` line; it is not a quiet night.
+
+### 4. Read before bumping
 
 For every package that moves, read its release notes or changelog for each version crossed (SOFTURE/AI for the
 `@softure-ai/*` packages, SOFTURE/SKILLS for `@softure-ai/skills`). Note breaking changes, migrations the package
 brings, upgrade steps it asks of an adopting app, and re-runs of generators (`softure-deploy init`). Every step the
 notes ask for is applied in this project. A break the notes do not explain is investigated, not skipped: find what
-changed in the package (its source and tests at the new tag) and adapt the project to it (step 4); only a defect in
-the package goes to step 6. A step the notes leave to the owner (a new secret, a variable, a data decision) goes to
-step 5.
+changed in the package (its source and tests at the new tag) and adapt the project to it (step 5); only a defect in
+the package goes to step 7. A step the notes leave to the owner (a new secret, a variable, a data decision) goes to
+step 6.
 
-### 4. Bump as one change
+### 5. Bump as one change
 
 - One change through the SOFTURE chain: change-id `bump-softure-packages-<YYYY-MM-DD>`, `roadmap_item: null`.
   `research` may be skipped with a one-line reason under `## Notes`; `new`, `plan`, `plan-review`, `implement`,
@@ -102,13 +131,14 @@ step 5.
 - Gates: every gate in `context/workflow.json` → `gates`, plus whatever the project's `AGENTS.md` adds for a
   dependency change; the language scan of the diff. Long commands run in the background with a long timeout.
 - Pull request titled `chore(deps): bump SOFTURE packages (<YYYY-MM-DD>)`, its body listing every package from →
-  to, held packages with their issue, and "No release, no deploy: this rides the next release the owner orders."
+  to, every security bump from step 3 with its advisory link, held packages with their issue, and "No release, no
+  deploy: this rides the next release the owner orders."
 - Wait for green checks. When pull request events cannot reach the session, check the checks yourself every few
   minutes (a scheduled wake-up), for at most about 60 minutes. Merge on green through the project's merge path
   (`autonomy.merge`, `autonomy.remergeMain`); a red check you cannot fix within the rules leaves the pull request
   open and is named in the report.
 
-### 5. A step only the owner can take
+### 6. A step only the owner can take
 
 A bump that needs something only the owner can do (a new production secret, an environment or build-time variable,
 an account, a decision about existing data) must reach the owner where the owner looks: the `owner_queue` of
@@ -139,7 +169,7 @@ WORKFLOW §8.6): the session that hears it ticks the roadmap line `— done: <th
 settles a `## Before the next release` line as well (`wt-roadmap.py released`, never this routine). The routine
 never confirms a step itself, and never sets or asks for a secret's value.
 
-### 6. A defect in a package
+### 7. A defect in a package
 
 Hold a package back only when the break is a defect in the package itself, not a change the project has to adapt
 to: a bug the package's own tests should have caught, a missing export the release notes promise, a regression of
@@ -153,7 +183,7 @@ project could undo only by patching or wrapping SOFTURE code. Then:
   the error and the steps to reproduce;
 - add `{ "package", "issue", "since" }` to `routines.packageUpdates.hold` in the same pull request.
 
-### 7. Report
+### 8. Report
 
 Every run reports, also when nothing changed, in `chatLanguage`, times in `timezone`:
 
@@ -167,16 +197,19 @@ Every run reports, also when nothing changed, in `chatLanguage`, times in `timez
 | @softure-ai/mailing | 0.2.8 | 0.3.0 | bumped; owner step: secret SOFTURE_EMAIL_KEY_SECRET |
 | @softure-ai/billing | 0.3.2 | 0.3.2 | held: #41 (owner decision) |
 | @softure-ai/storage | 0.1.4 | 0.1.4 | held: SOFTURE/AI#123 |
+| astro | 7.4.6 | 7.4.13 | security bump: critical advisory (<advisory link>) |
 
 PR: #N (merge <sha>) | none
 Issues: SOFTURE/AI#N, … | none
 Doctor: 0 (check run on <mainBranch>: ok | failing | missing)
+Advisories: none at high or critical (2 moderate) | bumped: astro (critical) | open: <package> (high), #N | unknown: <reason>
 Decision: set the production secret SOFTURE_EMAIL_KEY_SECRET before the next release (Before the next release); #41: choose how existing invoices are treated | none
 ```
 
-Translate the headers into `chatLanguage`. `Was` is the lockfile before, `Is` after. `Decision` names something
-only the owner can settle, never a release (releases are not this routine's business): every open owner step from
-step 5, this run's and earlier ones still waiting, by its exact step and where it is recorded (`Before the next
+Translate the headers into `chatLanguage`. `Was` is the lockfile before, `Is` after. The table lists every
+`@softure-ai/*` package and every package bumped for an advisory. `Advisories` is the audit of step 3.
+`Decision` names something only the owner can settle, never a release (releases are not this routine's business):
+every open owner step from step 6, this run's and earlier ones still waiting, by its exact step and where it is recorded (`Before the next
 release`, the issue); an owner hold with its issue and the decision; a held package that blocks a feature; a red check
 outside the routine's reach.
 

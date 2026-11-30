@@ -118,13 +118,13 @@ class RoutineTextTest(unittest.TestCase):
     routine = read("routines/package-updates.md")
 
     def test_owner_steps_are_recorded_or_held(self) -> None:
-        self.assertIn("### 5. A step only the owner can take", self.routine)
+        self.assertIn("### 6. A step only the owner can take", self.routine)
         for part in ("## Before the next release", "routines.packageUpdates.ownerSteps", "\"owner\"",
                      "cockpit", "only the secret is missing", "how existing data is treated", "confirmed"):
             self.assertIn(part, self.routine)
 
     def test_report_names_the_step_on_its_decision_line(self) -> None:
-        report = self.routine[self.routine.index("### 7. Report"):]
+        report = self.routine[self.routine.index("### 8. Report"):]
         self.assertRegex(report, r"Decision: .*SOFTURE_EMAIL_KEY_SECRET")
         self.assertRegex(report, r"(?s)`Decision` names .*owner step")
 

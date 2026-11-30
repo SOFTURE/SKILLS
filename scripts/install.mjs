@@ -13,6 +13,7 @@
 //   softure-skills doctor --sweep [--json]  worklist of the judgement cases, with evidence (read-only)
 //   softure-skills doctor --baseline        last resort: accept today's failures; the file only shrinks
 //   softure-skills doctor --protection      does the main branch require every pull-request CI job (forge, `gh`)
+//   softure-skills doctor --audit           high or critical advisories in any npm dependency (registry, `npm audit`)
 //   softure-skills state [write|print|check] regenerate context/state.json (default: write)
 //   softure-skills portfolio [<repo> ...] [--owner] [--json]   read-only table across many repositories
 //
