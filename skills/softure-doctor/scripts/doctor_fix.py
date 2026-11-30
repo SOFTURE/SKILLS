@@ -283,13 +283,13 @@ def _plan_carried(reader, files: dict[str, str], edits: list[dict], skipped: lis
     """Tick carry-marked checks and close carry-marked rows of archived roadmaps whose target roadmap exists."""
     import doctor  # noqa: E402
 
-    from context_state import CHECKBOX_RE, OWNER_SECTION, RELEASE_SECTION, pending_release_roadmap, roadmap_rows
+    from context_state import CHECKBOX_RE, OWNER_SECTION, RELEASE_SECTION, pending_release_roadmaps, roadmap_rows
 
-    pending = pending_release_roadmap(reader)
+    pending = pending_release_roadmaps(reader)
     for path in doctor._archived_roadmaps(reader):
         text = files.get(path, reader.read(path) or "")
         lines = text.split("\n")
-        wanted = {OWNER_SECTION} | ({RELEASE_SECTION} if path != pending else set())
+        wanted = {OWNER_SECTION} | ({RELEASE_SECTION} if path not in pending else set())
         open_rows = {row["id"]: row for row in roadmap_rows(text) if row["status"] not in doctor.CLOSED_STATUSES}
         section = None
         for index, line in enumerate(lines):

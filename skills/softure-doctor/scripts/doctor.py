@@ -84,7 +84,7 @@ import ci_config  # noqa: E402
 import dependency_audit  # noqa: E402
 from context_state import (  # noqa: E402
     ARCHIVE_ROADMAPS_DIR, CHANGES_DIR, OWNER_SECTION, QUEUED_DIR, RELEASE_SECTION, ROADMAP_PATH, STATE_PATH,
-    WORKFLOW_PATH, FsReader, frontmatter, open_checkboxes, parse_status, pending_release_roadmap, quiet_broken_pipe, roadmap_rows,
+    WORKFLOW_PATH, FsReader, frontmatter, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
     read_workflow, sections,
     staleness,
 )
@@ -280,7 +280,7 @@ def resolve_carry(reader, target: str | None) -> str | None:
 
 def check_archived_roadmaps(reader) -> list[Finding]:
     findings: list[Finding] = []
-    pending = pending_release_roadmap(reader)
+    pending = pending_release_roadmaps(reader)
     for path in _archived_roadmaps(reader):
         text = reader.read(path) or ""
         open_rows = [f"{row['id']} ({row['status']})" for row in roadmap_rows(text)
@@ -288,7 +288,7 @@ def check_archived_roadmaps(reader) -> list[Finding]:
         if open_rows:
             findings.append(Finding("archived-roadmap-open-items", path,
                                     f"rows not done, done_code, dropped or carried: {', '.join(open_rows)}"))
-        checks = open_checks(text, include_release=path != pending)
+        checks = open_checks(text, include_release=path not in pending)
         if checks:
             listed = "; ".join(checks[:3]) + ("; …" if len(checks) > 3 else "")
             findings.append(Finding("archived-roadmap-open-checks", path,

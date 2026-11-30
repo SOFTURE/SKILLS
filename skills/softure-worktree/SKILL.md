@@ -1045,8 +1045,8 @@ archived change folder is in the tag's tree) becomes `done` with `released:
 and deploy words) and the pre-release steps of those items are ticked `— done:
 <tag>`; a roadmap whose rows are then all `done` and whose header orders
 "Archive roadmap: at the end" is closed (`## Summary`, `Release:` line, moved to
-`foundation/archive/`); a roadmap closed before the release gets its `Release:`
-line. `context/state.json` rides in the same commit. `--dry-run` shows the diff.
+`foundation/archive/`); every roadmap closed before the release (several can
+wait for one release) gets its `Release:` line. `context/state.json` rides in the same commit. `--dry-run` shows the diff.
 A re-run commits nothing. The package-update routine never runs it.
 
 ## Escalations specific to worktrees (in addition to the three above)

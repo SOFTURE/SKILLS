@@ -201,6 +201,53 @@ class ReleasedTest(unittest.TestCase):
         reader = context_state.GitReader(self.repo, "HEAD")
         self.assertEqual([f.code for f in doctor.run_checks(reader, None) if f.severity == "fail"], [])
 
+    def test_released_settles_every_roadmap_closed_before_it(self) -> None:
+        summary = ("\n## Summary\n\n| ID | Item | What changed | Merge |\n| --- | --- | --- | --- |\n"
+                   "| **{rid}** | `{cid}` | works | abc12345 |\n\nintegration: covered by the release\n")
+        shipped = roadmap([("WK-1", "search-index", "done")], owner=[], release=[])
+        shipped += summary.format(rid="WK-1", cid="search-index") + "\nRelease: v1.1.0 (2026-01-01)\n"
+        self.write("context/foundation/archive/2026-01-01-roadmap.md", shipped)
+        self.archive("search-index", "2026-01-01")
+        same_day = [("2026-01-03-roadmap.md", "WK-7", "search-titles"),
+                    ("2026-01-03-roadmap-2.md", "WK-8", "search-filters"),
+                    ("2026-01-03-roadmap-3.md", "WK-9", "search-ranking")]
+        for name, rid, cid in same_day:
+            closed = roadmap([(rid, cid, "done_code (2026-01-03; waiting: release)")], owner=[],
+                             release=[f"- [ ] Rebuild the index for `{cid}` (**{rid}**)"])
+            self.write(f"context/foundation/archive/{name}", closed + summary.format(rid=rid, cid=cid))
+            self.archive(cid, "2026-01-03")
+        self.commit("three roadmaps closed on one day")
+        self.git("tag", "-a", "v1.2.0", "-m", "v1.2.0")
+        queued = json.dumps(context_state.build_state(context_state.GitReader(self.repo, "HEAD"))["owner_queue"])
+        for _, _, cid in same_day:
+            self.assertIn(f"Rebuild the index for `{cid}`", queued)
+        self.assertEqual([path.rsplit("/", 1)[-1] for path in
+                          context_state.archived_roadmap_files(context_state.GitReader(self.repo, "HEAD"))],
+                         ["2026-01-01-roadmap.md"] + [name for name, _, _ in same_day])
+
+        result = self.run_script("released", "v1.2.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        files = sorted(self.git("show", "--name-only", "--format=", "HEAD").split())
+        self.assertEqual(files, sorted([f"context/foundation/archive/{name}" for name, _, _ in same_day]
+                                       + ["context/state.json"]))
+        for name, rid, cid in same_day:
+            text = self.show(f"context/foundation/archive/{name}")
+            self.assertRegex(text, rf"\| \*\*{rid}\*\* .*\| done \|")
+            self.assertIn(f"- [x] Rebuild the index for `{cid}` (**{rid}**) — done: v1.2.0", text)
+            self.assertRegex(text, r"(?m)^Release: v1\.2\.0 \(\d{4}-\d{2}-\d{2}\)$")
+        self.assertNotIn("v1.2.0", self.show("context/foundation/archive/2026-01-01-roadmap.md"))
+        state = self.state()
+        self.assertEqual(state["owner_queue"], [])
+        self.assertEqual(state["last_release"]["version"], "v1.2.0")
+        self.assertEqual(state["last_release"]["source"], "context/foundation/archive/2026-01-03-roadmap-3.md")
+        reader = context_state.GitReader(self.repo, "HEAD")
+        self.assertIsNone(context_state.staleness(reader))
+        self.assertEqual([f.code for f in doctor.run_checks(reader, None) if f.severity == "fail"], [])
+
+        again = self.run_script("released", "v1.2.0")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("nothing to commit", again.stdout)
+
     def test_cloud_mode_fetches_the_tag_and_pushes_the_settle_to_origin(self) -> None:
         self.write("context/foundation/roadmap.md", roadmap(
             [("WK-8", "search-titles", "done_code (2026-01-02; waiting: release)"),

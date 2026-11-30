@@ -54,7 +54,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from context_state import (  # noqa: E402
     ARCHIVE_ROADMAPS_DIR, OWNER_SECTION, QUEUED_DIR, RELEASE_LINE_RE, RELEASE_SECTION, ROADMAP_PATH, CHECKBOX_RE,
-    ITEM_REF_RE, SECRET_RE, archived_roadmap_files, frontmatter, pending_release_roadmap, roadmap_rows, sections,
+    ITEM_REF_RE, SECRET_RE, archive_order_key, archived_roadmap_files, frontmatter, pending_release_roadmaps,
+    roadmap_rows, sections,
 )
 
 SHA_TAIL_RE = re.compile(r"\b([0-9a-f]{7,40})\b")
@@ -196,7 +197,7 @@ def _date_of(path: str, meta: dict) -> str | None:
 
 def _later_mentions(reader, path: str, needles: list[str]) -> list[dict]:
     """Roadmaps other than `path` (later archived ones, queued, the live one) that mention a needle."""
-    candidates = [p for p in archived_roadmap_files(reader) if p > path]
+    candidates = [p for p in archived_roadmap_files(reader) if archive_order_key(p) > archive_order_key(path)]
     candidates += [f"{QUEUED_DIR}/{name}" for name, is_dir in reader.listdir(QUEUED_DIR)
                    if not is_dir and name.endswith(".md")]
     candidates.append(ROADMAP_PATH)
@@ -331,7 +332,8 @@ def _later_release(reader, git: Git, day: str, later: list[str]) -> dict | None:
 def _superseded_roadmap_entry(reader, git: Git, path: str, text: str, needles: list[str]) -> tuple[list, list]:
     """(superseded evidence, what was tried) for an open check or row of the archived roadmap `path`."""
     closed_on = _date_of(path, frontmatter(reader.read(path) or "")) or ""
-    later = [p for p in archived_roadmap_files(reader) if p > path and roadmap_rows(reader.read(p) or "")]
+    later = [p for p in archived_roadmap_files(reader)
+             if archive_order_key(p) > archive_order_key(path) and roadmap_rows(reader.read(p) or "")]
     tried = []
     evidence: list[dict] = []
     release = _later_release(reader, git, closed_on, later) if later else None
@@ -477,7 +479,7 @@ def _open_item_entries(reader, git: Git, path: str) -> list[dict]:
 def _open_check_entries(reader, git: Git, path: str) -> list[dict]:
     text = reader.read(path) or ""
     rows = _roadmap_rows_by_id(text)
-    include_release = path != pending_release_roadmap(reader)
+    include_release = path not in pending_release_roadmaps(reader)
     wanted = {OWNER_SECTION} | ({RELEASE_SECTION} if include_release else set())
     closed_on = _date_of(path, frontmatter(text))
     release = git.release_after(closed_on)
