@@ -21,6 +21,10 @@ holds with `owner`, `ownerSteps` without `confirmed`). An unticked entry left in
 (`../references/state.schema.json`). A reader needs this one file per repository instead of parsing
 the markdown.
 
+An owner entry may carry owner fields as sub-items under its checkbox (`- why:`, `- steps:`, `- done:` / `- no:` /
+`- later:`, `- refs:`, `- title:`, …; WORKFLOW §12.1.1), prose in `chatLanguage`: they become the entry's `title`,
+`why`, `steps`, `answers`, `refs` and `origin`, while `text` stays the checkbox line alone.
+
 Every owner-queue entry has an `id`: a short hash of its `source`, `item` and text, taken when the entry first
 appears. `id` and `since` are kept from the previous file for an entry that is still there, also when only its
 wording changed or its heading moved within the same file (the same item, or text that is still close enough),
@@ -47,7 +51,7 @@ import sys
 
 sys.dont_write_bytecode = True  # no __pycache__ inside the consumer's .claude/skills
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 STATE_PATH = "context/state.json"
 WORKFLOW_PATH = "context/workflow.json"
 ROADMAP_PATH = "context/foundation/roadmap.md"
@@ -78,6 +82,28 @@ OWNER_SECTION = "Owner decisions and checks"
 RELEASE_SECTION = "Before the next release"
 DONE_STATUSES = ("done", "done_code")
 # A package bump's owner work that the package-update routine records in workflow.json (routines/package-updates.md).
+# Owner fields of an owner entry: sub-items under its checkbox, prose in chatLanguage (WORKFLOW §12.1):
+#   - [ ] **VC-17** <title>
+#     - why: <what it unblocks; what waits without it>
+#     - steps:
+#       1. <one action>
+#     - done: <what a yes / done starts>    - no: <…>    - later: <…>
+#     - refs: `docs/deployment.md` (Owner steps 13)
+#     - origin: <the roadmap or change it was carried from>
+# `title:` (when the checkbox line itself stays, as written before), `what:` (free markdown) and `kind:`
+# (step, decision or secret) are optional.
+OWNER_FIELD_KEYS = ("title", "kind", "why", "what", "steps", "done", "yes", "no", "later", "refs", "origin")
+ANSWER_KEYS = ("yes", "done", "no", "later")
+# The order state.json writes them in, after `text`.
+OWNER_FIELDS = ("title", "why", "what", "steps", "answers", "refs", "origin")
+OWNER_FIELD_RE = re.compile(r"^(?P<indent>\s+)[-*+]\s+(?P<key>" + "|".join(OWNER_FIELD_KEYS) + r"):\s*(?P<value>.*)$",
+                            re.IGNORECASE)
+CARRIED_FROM_RE = re.compile(r"\(carried over from (?P<origin>[^)]+)\)", re.IGNORECASE)
+STEP_RE = re.compile(r"^\s*(?:\d+[.)]|[-*+])\s+(?P<text>.+)$")
+LINK_REF_RE = re.compile(r"\[(?P<label>[^\]]+)\]\((?P<path>[^)\s]+)\)")
+CODE_REF_RE = re.compile(r"`(?P<path>[^`]+)`\s*(?:\((?P<label>[^)]*)\))?")
+# An owner entry's title is one list line; longer than this it is a paragraph (the doctor's owner-entry-incomplete).
+TITLE_MAX = 80
 HOLD_SOURCE = f"{WORKFLOW_PATH}#routines.packageUpdates.hold"
 OWNER_STEPS_SOURCE = f"{WORKFLOW_PATH}#routines.packageUpdates.ownerSteps"
 
@@ -300,29 +326,163 @@ def roadmap_rows(text: str) -> list[dict]:
 LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
 
 
+def _collapse(parts: list[str]) -> str:
+    return re.sub(r"\s+", " ", " ".join(parts)).strip()
+
+
+def list_blocks(lines: list[str], head) -> list[dict]:
+    """Every list item whose line `head` accepts, with its continuation lines and its owner fields.
+
+    `head(line)` returns the item's text (None: not such an item, and it ends the one before). The item goes on in
+    indented lines up to the next list item, heading or blank line; those lines are part of the text, with whitespace
+    collapsed to single spaces. Indented `- <key>:` sub-items (OWNER_FIELD_KEYS) are its owner fields (WORKFLOW
+    §12.1); a field goes on in the lines indented deeper than its own bullet, nested lists included, kept as
+    markdown. Any other line ends the item. Each block: {"head": str, "fields": {key: str}, "line": int} (0-based).
+    """
+    out: list[dict] = []
+    current: dict | None = None
+    field: str | None = None
+    field_indent = 0
+    for number, line in enumerate(lines):
+        text = head(line)
+        if text is not None:
+            current = {"head": [text.strip()], "fields": {}, "line": number}
+            field = None
+            out.append(current)
+            continue
+        if current is None:
+            continue
+        sub = OWNER_FIELD_RE.match(line)
+        if sub:
+            field = sub.group("key").lower()
+            field_indent = len(sub.group("indent").expandtabs())
+            current["fields"].setdefault(field, []).append(sub.group("value").strip())
+            continue
+        indent = len(line) - len(line.lstrip())
+        if field is not None and line.strip() and indent > field_indent:
+            current["fields"][field].append(line[min(indent, field_indent + 2):].rstrip())
+            continue
+        if field is None and line[:1].isspace() and line.strip() and not LIST_ITEM_RE.match(line) \
+                and not line.lstrip().startswith("#"):
+            current["head"].append(line.strip())
+            continue
+        current = None
+        field = None
+    for block in out:
+        block["head"] = _collapse(block["head"])
+        block["fields"] = {key: "\n".join(value).strip() for key, value in block["fields"].items()}
+        block["fields"] = {key: value for key, value in block["fields"].items() if value}
+    return out
+
+
+def _open_checkbox_text(line: str) -> str | None:
+    match = CHECKBOX_RE.match(line)
+    return match.group("text") if match else None
+
+
+def derived_title(head: str) -> str:
+    """A first line without its `**<ID>**:` lead, an `owner step:` / `owner check:` label and a `(**<ID>**)` tail."""
+    title = re.sub(r"^\s*" + ITEM_REF_RE.pattern + r"\s*:?\s*", "", head)
+    title = re.sub(r"^owner (?:step|check):\s*", "", title, flags=re.IGNORECASE)
+    return re.sub(r"\s*\(" + ITEM_REF_RE.pattern + r"\)\s*$", "", title).strip()
+
+
+def parse_steps(value: str) -> list[str]:
+    """A `steps:` field as one string per action: its list items (numbered or bulleted), else the one line."""
+    steps: list[str] = []
+    listed = False
+    for line in value.splitlines():
+        match = STEP_RE.match(line)
+        if match:
+            steps.append(match.group("text").strip())
+            listed = True
+        elif line.strip() and listed:
+            steps[-1] = f"{steps[-1]} {line.strip()}"
+        elif line.strip():
+            steps.append(line.strip())
+    return steps
+
+
+def parse_refs(value: str) -> list[dict]:
+    """A `refs:` field as [{"label", "path"}]: list items, or `;`-separated; `[label](path)` or `` `path` (label) ``."""
+    parts = [STEP_RE.match(line).group("text") if STEP_RE.match(line) else line for line in value.splitlines()]
+    refs = []
+    for part in (piece.strip() for line in parts for piece in line.split(";")):
+        if not part:
+            continue
+        link = LINK_REF_RE.search(part)
+        code = CODE_REF_RE.search(part)
+        if link:
+            refs.append({"label": link.group("label").strip(), "path": link.group("path")})
+        elif code:
+            label = (code.group("label") or "").strip()
+            refs.append({"label": label or code.group("path"), "path": code.group("path")})
+        else:
+            refs.append({"label": part})
+    return refs
+
+
+def owner_fields(head: str, fields: dict, what: str | None = None) -> dict:
+    """`text`, and the owner fields the entry has, of one owner entry (WORKFLOW §12.1).
+
+    `text` is always the entry's first line, as written before schema version 3, so adding fields under an entry
+    keeps its `id` and never shows it as re-worded. An entry is structured when it has any field but `origin`: its
+    `title` is the `title:` field, else its first line (`derived_title`); `steps` and `refs` are lists, the answer
+    fields (`done:` or `yes:`, `no:`, `later:`) one `answers` object. `origin` is the `origin:` field, else the
+    roadmap a `(carried over from <slug>)` tail names. `what` (a default for the `what:` field) is the step itself
+    where the source has no checkbox of its own (a handoff line, a package-update entry). `kind` is internal: the
+    caller turns it into the entry's kind.
+    """
+    result: dict = {"text": head}
+    if any(key in fields for key in OWNER_FIELD_KEYS if key != "origin"):
+        title = _collapse([fields["title"]]) if fields.get("title") else derived_title(head)
+        if title:
+            result["title"] = title
+        if fields.get("why"):
+            result["why"] = fields["why"]
+        if fields.get("what") or what:
+            result["what"] = fields.get("what") or what
+        if fields.get("steps"):
+            result["steps"] = parse_steps(fields["steps"])
+        answers = {key: _collapse([fields[key]]) for key in ANSWER_KEYS if fields.get(key)}
+        if answers:
+            result["answers"] = answers
+        if fields.get("refs"):
+            result["refs"] = parse_refs(fields["refs"])
+        if fields.get("kind"):
+            result["kind"] = fields["kind"].strip().lower()
+    carried = CARRIED_FROM_RE.search(head)
+    origin = _collapse([fields["origin"]]) if fields.get("origin") else (carried.group("origin").strip() if carried else None)
+    if origin:
+        result["origin"] = origin
+    return result
+
+
+def open_owner_blocks(lines: list[str]) -> list[dict]:
+    """Every unticked checkbox of `lines` as {"text", "line"} plus the owner fields it has (`owner_fields`)."""
+    out = []
+    for block in list_blocks(lines, _open_checkbox_text):
+        if CHECKBOX_RE.match(lines[block["line"]]).group("mark") != " ":
+            continue
+        out.append({**owner_fields(block["head"], block["fields"]), "line": block["line"]})
+    return out
+
+
 def open_checkboxes(lines: list[str]) -> list[str]:
     """The text of every unticked checkbox, joined with the indented lines that continue it.
 
     A roadmap wraps long items at a fixed width; the item goes on in indented lines up to the next list item,
-    heading or blank line. Those lines are part of the text, with whitespace collapsed to single spaces.
+    heading or blank line. Those lines are part of the text, with whitespace collapsed to single spaces. Owner
+    fields under it (`- why:`, `- steps:`, …) are not part of the text (`owner_fields`).
     """
-    out: list[str] = []
-    current: list[str] | None = None
-    for line in lines:
-        match = CHECKBOX_RE.match(line)
-        if match:
-            current = [match.group("text").strip()] if match.group("mark") == " " else None
-            if current is not None:
-                out.append("")
-        elif current is not None and line[:1].isspace() and line.strip() \
-                and not LIST_ITEM_RE.match(line) and not line.lstrip().startswith("#"):
-            current.append(line.strip())
-        else:
-            current = None
-            continue
-        if current is not None:
-            out[-1] = re.sub(r"\s+", " ", " ".join(current)).strip()
-    return out
+    return [block["text"] for block in open_owner_blocks(lines)]
+
+
+def _kind(block: dict, default: str) -> str:
+    """The kind of an owner entry: its `kind:` field, else `default`; a step that names a secret is a `secret`."""
+    kind = block.get("kind") if block.get("kind") in ("step", "decision", "secret") else default
+    named = " ".join([block["text"], block.get("what") or "", *(block.get("steps") or [])])
+    return "secret" if kind == "step" and SECRET_RE.search(named) else kind
 
 
 # ---------------------------------------------------------------- state
@@ -342,25 +502,23 @@ def _owner_entries(path: str, text: str, rows: list[dict], fallback_since: str,
     entries: list[dict] = []
     parts = sections(text)
     ids_with_entry: set[str] = set()
-    for line in ([] if archived else open_checkboxes(parts.get(OWNER_SECTION, []))):
+    for block in ([] if archived else open_owner_blocks(parts.get(OWNER_SECTION, []))):
+        line = block["text"]
         ref = ITEM_REF_RE.search(line)
         item = ref.group("id") if ref else None
-        lowered = line.lower()
-        if "owner step:" in lowered:
-            kind = "secret" if SECRET_RE.search(line) else "step"
-        elif re.search(r"\(Manual \d", line):
-            kind = "step"
-        else:
-            kind = "decision"
+        named = " ".join([line, block.get("what") or "", *(block.get("steps") or [])])
+        kind = _kind(block, "step" if "owner step:" in named.lower() or re.search(r"\(Manual \d", named)
+                     else "decision")
         if item:
             ids_with_entry.add(item)
         entries.append({"kind": kind, "source": f"{path}#{OWNER_SECTION}", "item": item,
-                        "since": _date_in(line) or fallback_since, "text": line})
-    for line in open_checkboxes(parts.get(RELEASE_SECTION, [])):
+                        "since": _date_in(line) or fallback_since, **_fields_of(block)})
+    for block in open_owner_blocks(parts.get(RELEASE_SECTION, [])):
+        line = block["text"]
         ref = ITEM_REF_RE.search(line)
-        entries.append({"kind": "secret" if SECRET_RE.search(line) else "step",
+        entries.append({"kind": _kind(block, "step"),
                         "source": f"{path}#{RELEASE_SECTION}", "item": ref.group("id") if ref else None,
-                        "since": _date_in(line) or fallback_since, "text": line})
+                        "since": _date_in(line) or fallback_since, **_fields_of(block)})
     waiting_release = []
     for row in ([] if archived else rows):
         if row["status"] != "done_code":
@@ -380,6 +538,11 @@ def _owner_entries(path: str, text: str, rows: list[dict], fallback_since: str,
                         "since": min(dates) if dates else fallback_since,
                         "text": f"release: {ids} merged and waiting for a release"})
     return entries
+
+
+def _fields_of(block: dict) -> dict:
+    """`text` and the owner fields of a parsed block, in the order state.json writes them."""
+    return {key: block[key] for key in ("text", *OWNER_FIELDS) if block.get(key)}
 
 
 def _package_update_entries(workflow: dict, fallback_since: str) -> list[dict]:
@@ -412,7 +575,7 @@ def _package_update_entries(workflow: dict, fallback_since: str) -> list[dict]:
             continue
         text = f"hold {entry['package']}: {what.strip()}{ref(entry)}"
         entries.append({"kind": "secret" if SECRET_RE.search(what) else "decision", "source": HOLD_SOURCE,
-                        "item": None, "since": since(entry), "text": text})
+                        "item": None, "since": since(entry), **_fields_of(_recorded(entry, text, what))})
     for entry in listed("ownerSteps"):
         step = entry.get("step")
         if entry.get("confirmed") or not isinstance(step, str) or not step.strip():
@@ -420,8 +583,37 @@ def _package_update_entries(workflow: dict, fallback_since: str) -> list[dict]:
         version = f" {entry['version']}" if isinstance(entry.get("version"), str) and entry["version"] else ""
         text = f"{entry['package']}{version}: {step.strip()}{ref(entry)}"
         entries.append({"kind": "secret" if SECRET_RE.search(step) else "step", "source": OWNER_STEPS_SOURCE,
-                        "item": None, "since": since(entry), "text": text})
+                        "item": None, "since": since(entry), **_fields_of(_recorded(entry, text, step))})
     return entries
+
+
+def _recorded(entry: dict, text: str, what: str) -> dict:
+    """The owner fields of a package-update entry (§12.1): its optional `title`, `why`, `steps` (strings),
+    `answers` (`done` or `yes`, `no`, `later`), `refs` ({label, path}) and `origin` keys; `what` is the step."""
+    result: dict = {"text": text}
+    for key in ("title", "why"):
+        if isinstance(entry.get(key), str) and entry[key].strip():
+            result[key] = entry[key].strip()
+    steps = entry.get("steps")
+    if isinstance(steps, list) and all(isinstance(step, str) for step in steps) and steps:
+        result["steps"] = [step.strip() for step in steps if step.strip()]
+    answers = entry.get("answers")
+    if isinstance(answers, dict):
+        answers = {key: answers[key].strip() for key in ANSWER_KEYS
+                   if isinstance(answers.get(key), str) and answers[key].strip()}
+        if answers:
+            result["answers"] = answers
+    refs = entry.get("refs")
+    if isinstance(refs, list):
+        refs = [{key: ref[key] for key in ("label", "path") if isinstance(ref.get(key), str)}
+                for ref in refs if isinstance(ref, dict) and isinstance(ref.get("label"), str)]
+        if refs:
+            result["refs"] = refs
+    if len(result) > 1:
+        result["what"] = what.strip()
+    if isinstance(entry.get("origin"), str) and entry["origin"].strip():
+        result["origin"] = entry["origin"].strip()
+    return result
 
 
 def released(text: str) -> bool:
@@ -466,13 +658,16 @@ def pending_release_roadmaps(reader) -> list[str]:
 def _handoff_entries(path: str, text: str, item: str | None, since: str) -> list[dict]:
     """Owner steps and checks an open change records in its `## Roadmap handoff` (WORKFLOW §4)."""
     entries = []
-    for line in sections(text).get(HANDOFF_SECTION, []):
+
+    def owner_line(line: str) -> str | None:
         match = HANDOFF_OWNER_RE.match(line.strip())
-        if match:
-            body = match.group("text").strip()
-            entries.append({"kind": "secret" if SECRET_RE.search(body) else "step",
-                            "source": f"{path}#{HANDOFF_SECTION}", "item": item,
-                            "since": _date_in(body) or since, "text": f"owner {match.group('what')}: {body}"})
+        return f"owner {match.group('what')}: {match.group('text').strip()}" if match else None
+
+    for block in list_blocks(sections(text).get(HANDOFF_SECTION, []), owner_line):
+        fields = owner_fields(block["head"], block["fields"],
+                              what=block["head"].split(": ", 1)[1] if block["fields"] else None)
+        entries.append({"kind": _kind(fields, "step"), "source": f"{path}#{HANDOFF_SECTION}", "item": item,
+                        "since": _date_in(fields["text"]) or since, **_fields_of(fields)})
     return entries
 
 
@@ -531,6 +726,14 @@ def resolve_project(reader, workflow: dict | None = None, roadmap_text: str | No
     if isinstance(previous, str) and previous.casefold() == name.casefold():
         name = previous
     return name, True
+
+
+def chat_language(workflow: dict) -> str | None:
+    """The language of every message to the owner: workflow.json `chatLanguage`, else `language` (§12.1)."""
+    for key in ("chatLanguage", "language"):
+        if isinstance(workflow.get(key), str) and workflow[key].strip():
+            return workflow[key].strip()
+    return None
 
 
 def build_state(reader, prior: dict | None = None, now: str | None = None) -> dict:
@@ -625,6 +828,7 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
         "project": resolve_project(reader, workflow, roadmap_text, prior)[0],
         "mode": workflow.get("mode") or "manual",
         "main_branch": workflow.get("mainBranch"),
+        "chat_language": chat_language(workflow),
         "updated_at": now or dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "active_roadmap": active,
         "queued": queued,

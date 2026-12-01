@@ -38,6 +38,10 @@ Every entry has a `class`:
                or a step outside the repository whose effect the agent cannot see (`owner_reason` says
                which; `unsettled` when nothing at all was found), with `tried`: what the sweep looked for
 
+A second list, `incomplete`, has one entry per owner-queue entry without a short title, `why`, `steps` or `answers`
+(the doctor's note `owner-entry-incomplete`): the line to complete with the sub-items of WORKFLOW.md §12.1, in
+chatLanguage, the line itself kept so the entry's `id` stays. It is a note: it never changes the exit code.
+
 `"owner": true` marks the owner class. The skill section "Sweep history to zero" tells an agent how to
 work the list: settle every entry with its evidence, never without.
 
@@ -83,6 +87,13 @@ SETTLE = {
                                 "a release instead; `carried`, `dropped` or `— <reason>` for a row with no merge)",
     "archived-roadmap-open-items": "set the row's status to `done` when the evidence shows it shipped, "
                                    "`carried (to <path>)` when a later roadmap took it, or `dropped (<reason>)`",
+    "owner-entry-incomplete": "keep the checkbox line exactly as it is (its `id` stays) and write the missing "
+                              "sub-items under it, prose in chatLanguage, commands and paths verbatim: `- title:` "
+                              "(at most 80 characters, never a label such as `Owner step`), `- why:` (what it "
+                              "unblocks, what waits without it), `- steps:` (a numbered list, one action each), "
+                              "`- done:`, `- no:`, `- later:` (what each answer starts for this entry), `- refs:` "
+                              "(docs it cites); in workflow.json the same keys; then `context_state.py write "
+                              "--staged` (WORKFLOW.md §12.1)",
     "archived-roadmap-open-checks": "tick it with its evidence (`— done: <sha | release | path>`), as obsolete "
                                     "(`— obsolete: <reason>`), or carry it to a live roadmap or a cockpit issue "
                                     "and tick it with where it went (`— carried to <path | #N>`)",
@@ -572,6 +583,17 @@ def sweep(reader, root: str | None, forge: "Forge | None" = None) -> list[dict]:
     for entry in entries:
         _forge_step(entry, forge)
     return entries
+
+
+def incomplete(reader) -> list[dict]:
+    """The second worklist: one entry per owner-queue entry the doctor notes as `owner-entry-incomplete`, with the
+    line to complete. It is a note, so it never changes the sweep's exit code."""
+    import doctor
+
+    return [_entry("owner-entry-incomplete", owner["file"], owner["line"] + 1 if owner["line"] is not None else None,
+                   owner["text"], f"{owner['id']}: {owner['problem']}",
+                   [_evidence("file", owner["file"], owner["problem"])])
+            for owner in doctor.incomplete_owner_entries(reader)]
 
 
 # ---------------------------------------------------------------- forge

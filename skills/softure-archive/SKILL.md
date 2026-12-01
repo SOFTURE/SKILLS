@@ -103,7 +103,9 @@ hard stops. Sample reports: [references/example-archive.md](references/example-a
      Otherwise it holds someone else's edits: make the edits in the working tree, do **not**
      stage the file, and say so in the report so its owner commits it with their work.
 4. **Owner checks.** For each open Manual item, add a line under `## Owner decisions and checks`:
-   `- [ ] **<ID>**: <item text> (Manual N.M). archive/<created>-<id>/plan.md`. Do the same for
+   `- [ ] **<ID>**: <item text> (Manual N.M). archive/<created>-<id>/plan.md`, with the owner fields
+   of WORKFLOW §12.1.1 under it (`- title:`, `- why:`, `- steps:`, `- done:`, `- no:`, `- later:`,
+   `- refs:`; prose in `chatLanguage`). Do the same for
    deferred review findings that target the owner. **`--auto`:** no owner checks. Things the run
    could verify were verified before this step (precondition), and verified Manual items carry
    their evidence. Only what genuinely needs the owner is written, as a tracked owner step with its
@@ -176,6 +178,25 @@ one section at the end of the archived `change.md` (WORKFLOW §4), in this exact
 - **Owner step:** <exact step> (<why only the owner can do it>)
 - **Before the next release:** <what must happen before the next deploy>
 ```
+
+Each `Owner check`, `Owner step` and `Before the next release` line takes the owner fields of WORKFLOW
+§12.1.1 as indented sub-items, prose in `chatLanguage` (commands, paths and names verbatim):
+
+```markdown
+- **Owner step:** upload the vault and run `npm run reviewer` (the owner's bucket)
+  - title: Create the directory reviewer account
+  - why: Without the account the directory submission waits.
+  - steps:
+    1. Upload `content/reviewer-vault/` to a bucket with a read-only key.
+    2. Run `npm run reviewer -- --days=30`.
+  - done: the project checks the account and closes <ID>.
+  - no: the submission goes without the account; <ID> is dropped.
+  - later: <ID> moves to the later roadmap.
+  - refs: `docs/deployment.md` (Owner steps 13)
+```
+
+`wt-roadmap.py done` writes them as the roadmap entry's block; without them it writes the old one line, which the
+doctor notes as `owner-entry-incomplete`. Always give `title`, `why`, `steps` and `done` / `no` / `later`.
 
 `Status` is `done` or `done_code (waiting: <what>)`, chosen as in step 3 (no date: the script
 stamps the merge day). One `Owner check` line per open Manual item or owner-targeted deferred
