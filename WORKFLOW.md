@@ -331,7 +331,14 @@ Why this order; which items may run in parallel and which files each one owns.
 
 ## Owner decisions and checks
 - [ ] **FC-1**: what waits for the owner (Manual 2.4). <evidence path>       (manual mode)
-- [ ] **FC-2**: owner step: <exact step> (<why only the owner>). <path>       (autonomous mode: decisions and owner steps only)
+- [ ] **FC-2**: owner step: <title in chatLanguage>                           (autonomous mode: decisions and owner steps only)
+  - why: <what it unblocks, what waits without it>                           (owner fields, §12.1.1)
+  - steps:
+    1. <one action; commands verbatim>
+  - done: <what a yes starts>
+  - no: <what a no starts>
+  - later: <what a later starts>
+  - refs: `<doc path>` (<section>)
 
 ## Done
 - **FC-0** `some-change`: one line; archived in `archive/2026-09-30-some-change/`
@@ -756,7 +763,8 @@ after the last item", "drop SA-12"). It is the owner's word in writing, equal to
   ```
 
   `answer` is `yes`, `no` or `later`; the prose still says the decision and wins where the two differ (the coordinator
-  asks in a comment). **An answered entry leaves the owner queue in the settling commit, whatever the answer:** the
+  asks in a comment). What each answer starts for that entry is in the entry's `answers` (§12.1.1): an aggregator
+  shows those sentences next to the buttons, and the coordinator carries out the one the owner picked. **An answered entry leaves the owner queue in the settling commit, whatever the answer:** the
   owner decided, so nothing they answered stays on their list. The coordinator settles the entry it names in the file
   `source` points to, citing the issue, and never re-words it in place (an aggregator would show a re-worded entry as
   changed since the answer and ask again):
@@ -887,7 +895,8 @@ spelling.
 
 ```jsonc
 {
-  "schema_version": 2,                // 2 adds owner_queue[].id; read a version 1 file as one without ids
+  "schema_version": 3,                // 2 adds owner_queue[].id; 3 adds the owner fields (§12.1.1) and chat_language
+  "chat_language": "en",              // workflow.json chatLanguage, else language: the language of the owner fields
   "project": "Example clinic",         // workflow.json `project`, else the roadmap's, else the repository name; never null
   "mode": "autonomous", "main_branch": "main",
   "updated_at": "2026-11-20T09:00:00Z", // changes only when the content does
@@ -906,7 +915,12 @@ spelling.
                       "updated": "2026-11-10", "stage": "implement 2/3" } ],
   "owner_queue": [                     // everything that waits for the owner, oldest first
     { "id": "oq-06e40f59e9", "kind": "decision", "source": "context/foundation/roadmap.md#Owner decisions and checks",
-      "item": "SR-5", "since": "2026-11-10", "text": "**SR-5**: choose the ranking provider …" }
+      "item": "SR-5", "since": "2026-11-10", "text": "**SR-5**: choose the ranking provider …",
+      "title": "Choose the ranking provider",                     // owner fields, in chat_language (§12.1.1)
+      "why": "Without a provider, search stays alphabetical.",
+      "steps": ["Compare the offers in `docs/ranking.md`.", "Open an account with the chosen provider."],
+      "answers": { "done": "…", "no": "…", "later": "…" },
+      "refs": [ { "label": "Comparison", "path": "docs/ranking.md" } ], "origin": "search-v1" }
   ],
   "last_release": { "version": "v1.4.0", "date": "2026-10-02",   // as a closed roadmap recorded it (§5.2); the
                    "source": "context/foundation/archive/2026-09-30-roadmap.md" }   // portfolio asks the forge first
@@ -948,6 +962,49 @@ it is kept, like `since`, on every rewrite, also when only the entry's wording c
 of the same file (the same item and kind, or text that is still close), so a reader follows one entry across scans
 without fingerprinting it and a cockpit issue can name the entry it answers (§8.6). Cockpit issues live on the
 forge, not here.
+
+#### 12.1.1 Owner fields: an entry the owner can act on
+
+An aggregator (COCKPIT's "Waiting for you", the portfolio) shows each `owner_queue` entry to the owner, who reads
+neither the roadmap nor the artifact language. So every owner entry a skill, script or routine writes carries
+sub-items under its checkbox, **prose in `chatLanguage`** (commands, paths, names and code verbatim):
+
+```markdown
+- [ ] **VC-17** Create the directory reviewer account
+  - why: Without the account the directory's reviewer cannot sign in, so the directory submission waits.
+  - steps:
+    1. Upload `content/reviewer-vault/` to a bucket with a read-only key.
+    2. Run `npm run reviewer -- --email=<reviewer address> --days=30`.
+    3. Remove the account after the review.
+  - done: the project checks that the account works and closes VC-17.
+  - no: the submission goes without a reviewer account; VC-17 is dropped.
+  - later: VC-17 moves to the later roadmap.
+  - refs: `docs/deployment.md` (Owner steps 13)
+```
+
+| Sub-item | `owner_queue[]` field | Content |
+| --- | --- | --- |
+| the checkbox line | `text`, and `title` when no `title:` is given | the title: one line, at most 80 characters, never a label such as `Owner step` / `Owner check` (`**<ID>**:`, `owner step:` and a `(**<ID>**)` tail are dropped from it) |
+| `- title:` | `title` | the title, when the line itself stays as written before (an entry completed after the fact) |
+| `- why:` | `why` | what it unblocks and what waits without it |
+| `- steps:` | `steps` (array) | a numbered list, one imperative action each |
+| `- done:` (or `- yes:`), `- no:`, `- later:` | `answers` | one sentence each: what that answer starts **for this entry** (§8.6) |
+| `- refs:` | `refs` (array of `{label, path}`) | the docs it cites, `` `path` (label) `` or `[label](path)`, `;`-separated or a list, instead of parentheses in the prose |
+| `- what:` | `what` | optional free-form markdown detail |
+| `- origin:` | `origin` | the roadmap or change it was carried from; without it, a `(carried over from <slug>)` tail |
+| `- kind:` | `kind` | optional: `step`, `decision` or `secret`, when the line has no `owner step:` marker (a step that names a secret is a `secret`) |
+
+`text` stays the checkbox line alone, exactly as before schema version 3: adding the sub-items under an entry already
+in a queue keeps its `id` and `since`, and an aggregator never shows it as re-worded (§8.6). `state.json` carries
+`chat_language` (workflow.json `chatLanguage`, else `language`), the language of those fields. A `## Roadmap
+handoff` line (`- **Owner step:** …`) takes the same sub-items and `wt-roadmap.py done` writes them as the block; a
+`routines.packageUpdates` entry takes `title`, `why`, `steps`, `answers` and `refs` keys (routines/package-updates.md).
+
+The doctor notes every open owner entry without a title, `why`, `steps` or `answers` (`owner-entry-incomplete`, a
+note, never a failure; the release word and the entries derived from at-a-glance rows are left out), and
+`doctor --sweep` lists each one under `incomplete` with its line. The agent completing them writes the sub-items
+under the existing line (never re-wording it), then `context_state.py write --staged`. The package-update routine
+does this for every project it bumps to a release that adds fields (routines/package-updates.md).
 
 `open_changes` and `updated_at` are refreshed on every write but never make the file stale: a change branch edits
 its own `change.md` without touching `state.json`, and stays green.

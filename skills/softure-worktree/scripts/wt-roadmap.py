@@ -106,6 +106,12 @@ ID_RE = re.compile(r"^\| \*\*([A-Z]+-\d+)\*\* \|")
 STAGE_RE = re.compile(r"(in_progress\*{0,2} \()([^,;)]*)(, since )")
 READY_RE = re.compile(r"(\*{0,2})in_progress(\*{0,2}) \([^,;)]*, since [0-9-]+; ")
 HANDOFF_RE = re.compile(r"^- \*\*(?P<key>[^*]+):\*\* ?(?P<value>.*)$")
+# Owner fields under a handoff line (WORKFLOW §12.1): `  - title: …`, `  - why: …`, `  - steps:` with a numbered list,
+# `  - done: …`, `  - no: …`, `  - later: …`, `  - refs: …`, and the optional `kind`, `what`, `origin`.
+FIELD_ORDER = ("kind", "why", "what", "steps", "done", "yes", "no", "later", "refs", "origin")
+FIELD_RE = re.compile(r"^(?P<indent>\s+)[-*+]\s+(?P<key>title|" + "|".join(FIELD_ORDER) + r"):\s*(?P<value>.*)$",
+                      re.IGNORECASE)
+FIELD_KEYS = ("owner check", "owner step", "before the next release")
 ARCHIVED_RE = re.compile(r"^Archived [0-9-]+: (?P<outcome>.+?)\.?$")
 DONE_CODE_RE = re.compile(r"^done_code \((?:[0-9-]+; )?waiting: (?P<waiting>.+)\)$")
 OWNER_CHECK_RE = re.compile(r"owner[ -]check", re.IGNORECASE)
@@ -158,12 +164,29 @@ def read_handoff(repo: str, rev: str, change_id: str) -> dict:
                  f"(run `done` only after the change's merge, which carries its archive commit)")
     text = git(repo, "show", f"{rev}:{hits[0]}/change.md")
     handoff = {"archive": hits[0][len("context/"):] + "/", "status": "done", "waiting": None,
-               "outcome": None, "owner": [], "steps": [], "release": [], "verified": None, "found": False}
+               "outcome": None, "owner": [], "steps": [], "release": [], "verified": None, "found": False,
+               "fields": {}}
     section = None
+    last: tuple[str, str] | None = None  # the owner line the next field lines belong to
+    field: str | None = None
+    field_indent = 0
     for line in text.splitlines():
         if line.startswith("## "):
             section = line[3:].strip()
+            last = None
             continue
+        if section == "Roadmap handoff" and last is not None:
+            sub = FIELD_RE.match(line)
+            if sub:
+                field, field_indent = sub["key"].lower(), len(sub["indent"])
+                handoff["fields"].setdefault(last, {})[field] = sub["value"].strip()
+                continue
+            indent = len(line) - len(line.lstrip())
+            if field is not None and line.strip() and indent > field_indent:
+                fields = handoff["fields"][last]
+                fields[field] = f"{fields[field]}\n{line[min(indent, field_indent + 2):].rstrip()}"
+                continue
+            last, field = None, None
         if section == "Notes" and handoff["outcome"] is None:
             archived = ARCHIVED_RE.match(line.strip())
             if archived:
@@ -175,6 +198,7 @@ def read_handoff(repo: str, rev: str, change_id: str) -> dict:
             continue
         handoff["found"] = True
         key, value = match["key"].strip().lower(), match["value"].strip()
+        last, field = ((key, value) if key in FIELD_KEYS else None), None
         if key == "status":
             waiting = DONE_CODE_RE.match(value)
             handoff["status"] = "done_code" if waiting else "done"
@@ -190,10 +214,42 @@ def read_handoff(repo: str, rev: str, change_id: str) -> dict:
     return handoff
 
 
+def owner_block(head: str, fields: dict | None, what: str, origin: str) -> str:
+    """One owner entry for the roadmap: the one-line `head` + `<what>. <origin>` as before, or, when the handoff
+    gave it owner fields, the structured block of WORKFLOW §12.1 (prose in `chatLanguage`):
+
+        - [ ] <head><title>
+          - why: <why>
+          - steps:
+            1. <one action>
+          - done: / - no: / - later: <what each answer starts>
+          - refs: <docs>
+          - origin: <origin>
+
+    `what` stays the `what:` field when the handoff gave no `steps:` and no `what:` of its own.
+    """
+    fields = {key: value for key, value in (fields or {}).items() if value}
+    if not any(key != "origin" for key in fields):
+        return f"{head}{what}. {origin}"
+    if not fields.get("steps") and not fields.get("what"):
+        fields["what"] = what
+    fields.setdefault("origin", origin)
+    lines = [f"{head}{fields.get('title') or what}"]
+    for key in FIELD_ORDER:
+        if key not in fields:
+            continue
+        first, *rest = fields[key].rstrip().split("\n")
+        lines.append(f"  - {key}: {first}".rstrip())
+        lines += [f"    {line}" if line.strip() else "" for line in rest]
+    return "\n".join(lines)
+
+
 def append_to_section(lines: list[str], heading: str, entry: str, before: tuple[str, ...]) -> None:
     """Append `entry` at the end of `## <heading>`; create the section in front of the first of `before`
-    that exists (else at the end of the file). An entry already present is not added again."""
-    if any(line.rstrip("\n") == entry for line in lines):
+    that exists (else at the end of the file). An entry already present (its first line) is not added again;
+    a several-line entry goes in as one element of `lines`."""
+    first = entry.split("\n", 1)[0]
+    if any(line.split("\n", 1)[0].rstrip("\n") == first for line in lines):
         return
     start = next((k for k, line in enumerate(lines) if line.rstrip() == f"## {heading}"), None)
     if start is None:
@@ -267,9 +323,18 @@ def tick_verified_checks(lines: list[str], rid: str, evidence: str) -> None:
         if line.startswith("## "):
             section = line[3:].strip()
             continue
-        if (section == "Owner decisions and checks" and line.startswith(f"- [ ] **{rid}**: ")
-                and "(Manual " in line and "owner step:" not in line):
-            lines[k] = f"- [x] {line[6:].rstrip()} — verified: {evidence}\n"
+        if section != "Owner decisions and checks" or not line.startswith(f"- [ ] **{rid}**: "):
+            continue
+        # A structured entry (WORKFLOW §12.1) carries `(Manual N.M)` in its `what:` field, on the lines below.
+        block = line.split("\n")
+        for below in lines[k + 1:]:
+            if not below.strip() or not below[:1].isspace():
+                break
+            block.append(below)
+        text = " ".join(block)
+        if "(Manual " in text and "owner step:" not in text:
+            first, _, rest = line.partition("\n")
+            lines[k] = f"- [x] {first[6:].rstrip()} — verified: {evidence}" + (f"\n{rest}" if rest else "\n")
 
 
 def done_status(handoff: dict, mode: str, arg: str | None, today: str) -> str:
@@ -361,13 +426,15 @@ def edit(text: str, mode: str, change_id: str, arg: str | None, repo_name: str,
     if mode in ("done", "done_code"):
         rid = item_id(lines[i], change_id)
         outcome = handoff["outcome"] or "delivered"
+        fields = handoff.get("fields", {})
         for check in handoff["owner"]:
             append_to_section(lines, "Owner decisions and checks",
-                              f"- [ ] **{rid}**: {check}. {handoff['archive']}plan.md", ("Done", "Decisions (auto)"))
+                              owner_block(f"- [ ] **{rid}**: ", fields.get(("owner check", check)), check,
+                                          f"{handoff['archive']}plan.md"), ("Done", "Decisions (auto)"))
         for step in handoff.get("steps", []):
             append_to_section(lines, "Owner decisions and checks",
-                              f"- [ ] **{rid}**: owner step: {step}. {handoff['archive']}change.md",
-                              ("Done", "Decisions (auto)"))
+                              owner_block(f"- [ ] **{rid}**: owner step: ", fields.get(("owner step", step)), step,
+                                          f"{handoff['archive']}change.md"), ("Done", "Decisions (auto)"))
         if handoff.get("verified"):
             outcome = f"{outcome}; verified: {handoff['verified']}"
             tick_verified_checks(lines, rid, handoff["verified"])
@@ -377,7 +444,11 @@ def edit(text: str, mode: str, change_id: str, arg: str | None, repo_name: str,
             if hit is not None:
                 lines[hit] = f"{done_line}\n"
         for step in handoff["release"]:
-            append_to_section(lines, "Before the next release", f"- [ ] {step} (**{rid}**)",
+            given = fields.get(("before the next release", step))
+            entry = (owner_block("- [ ] ", {**given, "title": f"{given.get('title') or step} (**{rid}**)"}, step,
+                                 f"{handoff['archive']}change.md")
+                     if given and any(key != "origin" for key in given) else f"- [ ] {step} (**{rid}**)")
+            append_to_section(lines, "Before the next release", entry,
                               ("Owner decisions and checks", "Done", "Decisions (auto)"))
         append_to_section(lines, "Done", f"- **{rid}** `{change_id}`: {outcome}; archived in `{handoff['archive']}`",
                           ("Decisions (auto)",))

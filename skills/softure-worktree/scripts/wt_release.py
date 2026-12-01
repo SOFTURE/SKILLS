@@ -146,7 +146,18 @@ def settle_text(text: str, carried: set[str], tag: str) -> tuple[str, list[str]]
     for heading, needs_word in ((OWNER_SECTION, True), (RELEASE_SECTION, False)):
         for k in open_entries(lines, heading):
             entry = OPEN_RE.match(lines[k])["text"]
-            if answered(entry, needs_word):
+            # A structured entry (WORKFLOW §12.1.1) names the release in its title, `what:` or `steps:` lines; what an
+            # answer starts (`done:`, `no:`, `later:`), its `why:` and its `refs:` never make it a release word.
+            below, counted = [], True
+            for line in lines[k + 1:]:
+                if not line.strip() or not line[:1].isspace():
+                    break
+                field = re.match(r"^\s+[-*+]\s+(\w+):", line)
+                if field and len(line) - len(line.lstrip()) <= 2:
+                    counted = field.group(1).lower() in ("title", "what", "steps")
+                if counted:
+                    below.append(line.strip())
+            if answered(" ".join([entry, *below]), needs_word):
                 lines[k] = f"- [x] {entry} — done: {tag}\n"
     return "".join(lines), settled
 

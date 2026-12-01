@@ -111,6 +111,11 @@ step 6.
 - **`@softure-ai/skills`:** after installing it, run `npx softure-skills` (it refreshes `.claude/skills/` and the
   managed block in `AGENTS.md`; never hand-edit that block), then `npx softure-skills state` and commit the
   regenerated `context/state.json` in the same pull request, then `npx softure-skills doctor`, which must exit 0.
+  Then `npx softure-skills doctor --sweep --json`: every entry under `incomplete` (an open owner entry without
+  a title, `why`, `steps` or `answers`, WORKFLOW §12.1.1) is completed in the same pull request as the doctor
+  skill's "Complete the owner entries" says: the sub-items written under the existing line, in `chatLanguage`,
+  the line itself untouched so every entry keeps its `id`; then `npx softure-skills state` again. An entry whose
+  reason or outcome the repository does not show is completed as far as it shows and named in the report.
   A new skills version can change what `state.json` holds; skipping the regeneration turns the `context-doctor`
   check red. Check that the installed version equals the lockfile and the newest on npm.
 - **Autonomy keys:** an `autonomy` key that WORKFLOW §2 no longer lists is removed in the same pull request, with
@@ -150,14 +155,19 @@ enough: without a record the next release fails at the secret check and nothing 
   the step in the same pull request:
   - with a live roadmap (`context/foundation/roadmap.md`, the idle placeholder included): one line under
     `## Before the next release` (create it above `## Owner decisions and checks` if missing):
-    `- [ ] Set the production secret SOFTURE_EMAIL_KEY_SECRET (@softure-ai/mailing 0.3.0, <YYYY-MM-DD>)`;
+    `- [ ] Set the production secret SOFTURE_EMAIL_KEY_SECRET (@softure-ai/mailing 0.3.0, <YYYY-MM-DD>)`, with the
+    owner fields of WORKFLOW §12.1.1 under it in `chatLanguage` (`- title:`, `- why:`, `- steps:`, `- done:`,
+    `- no:`, `- later:`, `- refs:` naming the package's release notes);
   - with no live roadmap: a cockpit-style issue in the project's repository (label `cockpit`, the step, the
     package and version, the gate it blocks; neutral text, no secret values), and the entry
-    `{ "package", "version", "issue": "#N", "since", "step" }` in `routines.packageUpdates.ownerSteps`.
+    `{ "package", "version", "issue": "#N", "since", "step" }` in `routines.packageUpdates.ownerSteps`, plus the
+    owner fields as keys, in `chatLanguage`: `"title"`, `"why"`, `"steps": ["…"]`, `"answers": { "done", "no",
+    "later" }`, `"refs": [{ "label", "path" }]`.
 - **Hold, with an issue**, when the owner must choose how existing data is treated (a migration that rewrites or
   drops data, a changed default for records already stored). Leave the package on its version, file the same kind
   of issue in the project's repository with the choices, and add `{ "package", "issue": "#N", "since", "owner":
-  "<the decision in one line>" }` to `routines.packageUpdates.hold`. The `owner` field marks the hold as owner work.
+  "<the decision in one line>" }` to `routines.packageUpdates.hold`, with the same owner-field keys. The `owner`
+  field marks the hold as owner work.
 
 Every one of these is regenerated into `context/state.json` (`npx softure-skills state`) in the same pull request:
 the `owner_queue` lists `## Before the next release` lines, `ownerSteps` entries and owner holds, with `kind:

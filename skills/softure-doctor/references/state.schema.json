@@ -8,7 +8,7 @@
     "open_changes", "owner_queue", "last_release"],
   "additionalProperties": false,
   "properties": {
-    "schema_version": { "type": "integer", "enum": [1, 2], "description": "2 adds owner_queue[].id; a reader of version 1 files treats id as absent" },
+    "schema_version": { "type": "integer", "enum": [1, 2, 3], "description": "2 adds owner_queue[].id; 3 adds owner_queue[].title, what, why, origin and chat_language; a reader of older files treats them as absent" },
     "project": { "type": "string", "description": "workflow.json `project`, else the active roadmap's `project`, else the repository name (origin's URL, else the folder; GITHUB_REPOSITORY's spelling in CI; pinned in workflow.json by the first write that derives it; compared without letter case); never null" },
     "mode": { "type": "string", "enum": ["manual", "autonomous"] },
     "main_branch": { "type": ["string", "null"] },
@@ -109,10 +109,33 @@
           "source": { "type": "string", "description": "file, then `#` and the heading" },
           "item": { "type": ["string", "null"], "description": "roadmap item ID, when the entry names one" },
           "since": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
-          "text": { "type": "string" }
+          "text": { "type": "string", "description": "the entry's first line, exactly as written (owner fields under it are not part of it, so adding them keeps `id`); what readers before schema_version 3 show" },
+          "title": { "type": "string", "description": "one line for a list (at most 80 characters), in chat_language; never a label such as `Owner step`" },
+          "why": { "type": "string", "description": "markdown, in chat_language: what the entry unblocks and what waits without it" },
+          "what": { "type": "string", "description": "markdown, in chat_language: free-form detail of what is asked (commands, paths and names verbatim)" },
+          "steps": { "type": "array", "items": { "type": "string" }, "description": "ordered actions, one each, imperative, in chat_language; commands verbatim" },
+          "answers": {
+            "type": "object",
+            "description": "one sentence each, in chat_language: what that answer starts for this entry (`done` or `yes`, `no`, `later`)",
+            "additionalProperties": false,
+            "properties": {
+              "yes": { "type": "string" }, "done": { "type": "string" },
+              "no": { "type": "string" }, "later": { "type": "string" }
+            }
+          },
+          "refs": {
+            "type": "array",
+            "description": "documents the entry cites (docs, runbook sections) instead of inline parentheses",
+            "items": {
+              "type": "object", "required": ["label"], "additionalProperties": false,
+              "properties": { "label": { "type": "string" }, "path": { "type": "string" } }
+            }
+          },
+          "origin": { "type": "string", "description": "the roadmap or change the entry was carried from (an `origin:` field, else a `(carried over from <slug>)` tail)" }
         }
       }
     },
+    "chat_language": { "type": ["string", "null"], "description": "workflow.json `chatLanguage`, else `language`: the language of the owner_queue prose fields (schema_version 3)" },
     "last_release": {
       "type": ["object", "null"],
       "required": ["version", "date", "source"],

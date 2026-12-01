@@ -436,6 +436,13 @@ def owner_entries(rows: list[dict]) -> list[dict]:
     return entries
 
 
+def owner_line(entry: dict) -> str:
+    """`<item> · <title>` for an entry with owner fields (WORKFLOW §12.1.1), else its whole text."""
+    if entry.get("title"):
+        return f"{entry['item']} · {entry['title']}" if entry.get("item") else entry["title"]
+    return entry.get("text", "")
+
+
 def table(header: list[str], body: list[list[str]]) -> str:
     def clean(cell: str) -> str:
         return str(cell).replace("|", "\\|").replace("\n", " ")
@@ -475,7 +482,7 @@ def main(argv: list[str] | None = None) -> int:
     elif flags["--owner"]:
         entries = owner_entries(rows)
         print(table(["since", "project", "kind", "what", "source", "id"],
-                    [[e.get("since") or "—", e["project"], e["kind"], e["text"],
+                    [[e.get("since") or "—", e["project"], e["kind"], owner_line(e),
                       e["source"].replace("context/", ""), e.get("id") or "—"] for e in entries])
               if entries else "Nothing waits for the owner.")
     else:

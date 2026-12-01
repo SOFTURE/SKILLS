@@ -80,6 +80,7 @@ Each problem is one line `FAIL <code> <path>: <what>`. Fix the file it names, ne
 | `state-missing` / `state-stale` | `context_state.py write`, commit `context/state.json` |
 | `baseline-stale` | a baselined failure is fixed: `doctor.py --baseline` rewrites the file without it (commit it) |
 | `ci-doctor-trigger` | the workflow's `context-doctor` job misses pushes to `mainBranch`: give its `on:` `pull_request` and `push` with `branches: [<mainBranch>]`, drop any `paths`/`paths-ignore` filter and the job's `if:` (never baselined) |
+| `owner-entry-incomplete` | a note, not a failure: an open owner entry without a title, `why`, `steps` or `answers` (WORKFLOW §12.1.1), so an aggregator can only show it as a paragraph. `--sweep` lists each one under `incomplete`; complete them as below ("Complete the owner entries") |
 | `owner-entry-put-off` | a note, not a failure: an open `## Owner decisions and checks` entry that still carries `(later: #N)` (the settle shape before 0.37.0). Move the item to `roadmaps/roadmap-later.md` under a new ID and tick the entry `— later: #N → <new ID>` (WORKFLOW §8.6) |
 
 ## Mechanical repairs: `--fix`
@@ -164,6 +165,40 @@ Work the list in one change per repository (`docs(context): settle history to ze
 
 An entry the agent cannot settle and that is not the owner's (the evidence is ambiguous) is named in
 the report with its evidence, not ticked.
+
+## Complete the owner entries
+
+`doctor.py --sweep --json` also returns `incomplete`: one entry per open owner entry the doctor notes as
+`owner-entry-incomplete`, with `path`, `line`, `text` and `subject` (what it lacks). It never changes the
+exit code. For each one, write the missing sub-items **under the existing line**, prose in `chatLanguage`
+(context/workflow.json; default `language`), commands, paths, names and code verbatim (WORKFLOW §12.1.1):
+
+```markdown
+- [ ] **SR-4**: owner step: add the provider api key to the deploy settings (secret only the owner has). archive/…
+  - title: Add the provider API key to the deploy settings
+  - why: Without the key, search does not start after the deploy.
+  - steps:
+    1. Create the key in the provider's dashboard.
+    2. Add it as `SEARCH_PROVIDER_KEY` in the `production` environment.
+  - done: the project checks search in production and closes SR-4.
+  - no: search stays off; SR-4 is dropped.
+  - later: SR-4 moves to the later roadmap.
+  - refs: `docs/deployment.md` (Secrets)
+```
+
+- **Never re-word or move the line itself**: `text` is that line, so the entry keeps its `id` and an aggregator
+  does not show it as changed (WORKFLOW §8.6). The title goes into `- title:`, at most 80 characters, never a
+  label such as `Owner step`.
+- `steps`: split the line's chained actions into a numbered list, one action each. `why`: what it unblocks and what
+  waits without it, from the item block, the change folder or the docs it cites. `done` / `no` / `later`: what that
+  answer starts for this entry (a no drops or declines the item, a later moves it to `roadmaps/roadmap-later.md`,
+  §8.6). `refs`: the docs the line cites in parentheses.
+- An entry in `context/workflow.json` (`routines.packageUpdates`) gets `title`, `why`, `steps` (strings), `answers`
+  (`done`, `no`, `later`) and `refs` (`{label, path}`) keys.
+- Only what the repository shows: a reason or an outcome you cannot find stays out, and the report names it.
+
+Then `context_state.py write --staged`, `doctor.py --sweep` until `incomplete` is empty, one commit
+(`docs(context): complete the owner entries`).
 
 ## Baseline: the last resort
 

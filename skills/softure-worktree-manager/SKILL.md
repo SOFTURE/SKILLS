@@ -527,6 +527,9 @@ points of this skill:
   | a pre-release step: migration to watch, production secret, build-time variable, scheduled job, one-off command, production check | **`## Before the next release`** (the owner's checklist before publishing; create it above `## Owner decisions and checks` if missing) | numbered step with the exact command/file |
   | anything else for the owner: visual/tone check, open question, product decision, suggestion, deferred finding | **`## Owner decisions and checks`** | `- [ ] **<ID>**: <what to decide/check> (<Manual N.M / finding>). <evidence path>` |
 
+  Each entry in either section carries the owner fields of WORKFLOW §12.1.1 under it, in `chatLanguage`:
+  `- title:`, `- why:`, `- steps:` (numbered), `- done:`, `- no:`, `- later:`, `- refs:`.
+
   **Autonomous mode:** a Manual item the worker left open without `(owner only:
   <reason>)`, or a READY report that hands checks to the owner, is not
   merge-ready: send it back (`SendMessage`) to verify them and record the

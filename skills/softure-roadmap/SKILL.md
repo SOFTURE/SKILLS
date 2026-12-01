@@ -79,6 +79,8 @@ Read the PRD in full, not in excerpts.
   checks`. Settle each one first: tick it with its evidence (`— done: <sha | release | path>`), tick it
   as obsolete with the reason (`— obsolete: <reason>`), or carry it to the next or a queued roadmap's
   owner section (or a `cockpit` issue) and tick it with where it went (`— carried to <path | #N>`).
+  A carried entry keeps its line and its owner fields (WORKFLOW §12.1.1) and gets `- origin: <slug>` (the roadmap
+  it came from) instead of a `(carried over from …)` tail; one that has no fields yet gets them as it moves.
   An archived roadmap with an open check is the doctor's `archived-roadmap-open-checks` and never an
   owner-queue entry, so nothing that waits for the owner may stay behind in it. Open
   `## Before the next release` steps stay: they wait for the release the close comes before.
@@ -290,6 +292,11 @@ Exactly the structure of WORKFLOW §5. Parser-critical rules:
   Extra fields (`Unlocks`, `Touches (estimate)`, the optional `Size`, `Input`) come after those two.
 - The framing, baseline, lanes, the optional sizes and slices, and deferred ideas live under `## Order`; owner questions under
   `## Owner decisions and checks`. Do not add other top-level sections.
+- Every entry under `## Owner decisions and checks` and `## Before the next release` carries the owner fields of
+  WORKFLOW §12.1.1 as sub-items, in `chatLanguage` (not `language`: they are addressed to the owner): its line is
+  the title (`- [ ] **<ID>** <title>`, at most 80 characters, never a label), then `- why:`, `- steps:` (numbered,
+  one action each), `- done:`, `- no:`, `- later:` (what each answer starts for this entry) and `- refs:` when it
+  cites docs. `context/state.json` copies them; the doctor notes an entry without them.
 - `## Done` starts empty; `softure-archive` is its only writer.
 
 Write prose in `workflow.json` → `language`. Keep the IDs, the status tokens, the headings and the

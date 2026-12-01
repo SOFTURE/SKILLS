@@ -49,6 +49,8 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
                                   see ci_config.py (a project without the job gets the installer's notice instead)
   owner-entry-put-off             (a note, not a failure) an open owner entry that still carries `(later: #N)`;
                                   a "later" answer moves the item to roadmaps/roadmap-later.md (WORKFLOW.md §8.6)
+  owner-entry-incomplete          (a note, not a failure; `--sweep` lists each one) an owner-queue entry without a
+                                  short title, `why`, `steps` and `answers` in chatLanguage (WORKFLOW.md §12.1)
 
 `--fix` repairs what is mechanical (an archived change's status; an archived index row whose target
 moved or was deleted on purpose, found through git history; a dropped Progress item, normalised) and prints every edit; see doctor_fix.py. It is a dry run unless
@@ -84,7 +86,7 @@ import ci_config  # noqa: E402
 import dependency_audit  # noqa: E402
 from context_state import (  # noqa: E402
     ARCHIVE_ROADMAPS_DIR, CHANGES_DIR, OWNER_SECTION, QUEUED_DIR, RELEASE_SECTION, ROADMAP_PATH, STATE_PATH,
-    WORKFLOW_PATH, FsReader, frontmatter, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
+    TITLE_MAX, WORKFLOW_PATH, FsReader, build_state, frontmatter, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
     read_workflow, sections,
     staleness,
 )
@@ -583,6 +585,65 @@ def check_put_off_entries(reader) -> list[Finding]:
     return findings
 
 
+def missing_owner_fields(entry: dict) -> list[str]:
+    """What an owner-queue entry lacks for a reader who sees only state.json (WORKFLOW §12.1): a `title` of at most
+    TITLE_MAX characters, `why`, `steps`, and `answers` for done (or yes), no and later."""
+    missing = []
+    title = entry.get("title")
+    if not title:
+        missing.append("title")
+    elif len(title) > TITLE_MAX:
+        missing.append(f"a title of at most {TITLE_MAX} characters")
+    for key in ("why", "steps"):
+        if not entry.get(key):
+            missing.append(key)
+    answers = entry.get("answers") or {}
+    lacking = [key for key in ("done", "no", "later") if not (answers.get(key) or (key == "done" and answers.get("yes")))]
+    if lacking:
+        missing.append("answers (" + ", ".join(lacking) + ")")
+    return missing
+
+
+def incomplete_owner_entries(reader) -> list[dict]:
+    """Owner-queue entries an aggregator can only show as a paragraph: `missing_owner_fields` names what they lack.
+
+    The release word and the entries derived from at-a-glance rows are written by scripts and are left out. Each
+    entry is the state.json entry plus `file` (its source file), `line` (0-based, None outside markdown) and `problem`.
+    """
+    out = []
+    for entry in build_state(reader)["owner_queue"]:
+        if entry["kind"] == "word" or entry["source"].endswith("#At a glance"):
+            continue
+        missing = missing_owner_fields(entry)
+        if not missing:
+            continue
+        path = entry["source"].split("#", 1)[0]
+        line = None
+        if path.endswith(".md"):
+            head = entry["text"][:40]
+            line = next((number for number, text in enumerate((reader.read(path) or "").splitlines())
+                         if head and head in text), None)
+        out.append({**entry, "file": path, "line": line, "problem": "no " + ", ".join(missing)})
+    return out
+
+
+def check_incomplete_entries(reader) -> list[Finding]:
+    """A note per file whose owner entries lack title, why, steps or answers (WORKFLOW §12.1); `--sweep` lists each."""
+    by_file: dict[str, list[dict]] = {}
+    for entry in incomplete_owner_entries(reader):
+        by_file.setdefault(entry["file"], []).append(entry)
+    findings = []
+    for path, entries in by_file.items():
+        how = ("give each entry `title`, `why`, `steps` and `answers` keys" if path == WORKFLOW_PATH else
+               "write `- title:`, `- why:`, `- steps:`, `- done:`, `- no:` and `- later:` sub-items under each "
+               "(the checkbox line stays as it is)")
+        findings.append(Finding("owner-entry-incomplete", path,
+                                f"{len(entries)} owner entr{'y' if len(entries) == 1 else 'ies'} without a title, "
+                                f"steps, a reason or what each answer starts: {how}, in chatLanguage "
+                                "(WORKFLOW.md §12.1); `doctor --sweep` lists them", severity="note"))
+    return findings
+
+
 def run_checks(reader, root: str | None = None, baseline: bool = True) -> list[Finding]:
     """Every finding for the project `reader` sees. `root` (a git checkout) enables the history check.
 
@@ -594,7 +655,7 @@ def run_checks(reader, root: str | None = None, baseline: bool = True) -> list[F
     findings: list[Finding] = []
     for check in (check_main_roadmap, check_archived_changes, check_archived_roadmaps,
                   check_queued_and_backlog, check_roadmap_shape, check_indexes, check_ci,
-                  check_put_off_entries):
+                  check_put_off_entries, check_incomplete_entries):
         findings += check(reader)
     findings += check_state(reader, root)
     return apply_baseline(reader, findings) if baseline else findings
@@ -742,16 +803,25 @@ def run_sweep(reader, root: str, git_root: str | None, as_json: bool, use_forge:
     import doctor_sweep
 
     entries = doctor_sweep.sweep(reader, git_root, doctor_sweep.Forge(git_root, enabled=use_forge))
+    incomplete = doctor_sweep.incomplete(reader)
     owner = [entry for entry in entries if entry["class"] == "owner"]
     superseded = [entry for entry in entries if entry["class"] == "superseded"]
     forge = [entry for entry in entries if entry["class"] == "forge"]
     with_evidence = len(entries) - len(owner) - len(superseded) - len(forge)
     if as_json:
-        print(json.dumps({"root": root, "entries": entries,
+        print(json.dumps({"root": root, "entries": entries, "incomplete": incomplete,
                           "summary": {"total": len(entries), "with_evidence": with_evidence,
-                                      "superseded": len(superseded), "forge": len(forge), "owner": len(owner)}},
+                                      "superseded": len(superseded), "forge": len(forge), "owner": len(owner),
+                                      "incomplete": len(incomplete)}},
                          indent=2, ensure_ascii=False))
         return 1 if entries else 0
+    for entry in incomplete:
+        where = f"{entry['path']}:{entry['line']}" if entry.get("line") else entry["path"]
+        print(f"owner-entry-incomplete {where}: {entry['subject']}")
+        print(f"    settle: {entry['settle']}")
+    if incomplete:
+        print(f"softure-doctor --sweep: {len(incomplete)} owner entr{'y' if len(incomplete) == 1 else 'ies'} to complete "
+              "(title, why, steps, answers; notes, they do not fail the check)")
     if not entries:
         print("softure-doctor --sweep: nothing to settle, the context/ contract is OK")
         return 0
