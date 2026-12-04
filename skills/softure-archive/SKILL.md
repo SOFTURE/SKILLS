@@ -202,7 +202,9 @@ doctor notes as `owner-entry-incomplete`. Always give `title`, `why`, `steps` an
 stamps the merge day). One `Owner check` line per open Manual item or owner-targeted deferred
 finding (manual mode only), one `Owner step` line per thing only the owner can do (`--auto`; also
 fine in manual mode), one `Before the next release` line per deploy prerequisite; leave out lines
-that have nothing to say. In `--auto` the handoff has **no** `Owner check` lines and its status
+that have nothing to say. In `--auto` a `Before the next release` line is only what the run cannot do itself
+(a production secret, a manual migration step only the owner can run): a check after the deploy that the run can
+do is a run check in the plan, and the release itself is never a line (the `done_code` row derives the word). In `--auto` the handoff has **no** `Owner check` lines and its status
 never reads `waiting: owner check`: `wt-roadmap.py done` refuses both in autonomous mode. Right after the merge, `wt-roadmap.py done <change-id>` reads the section from
 the main branch and writes the row, the item block, `## Done`, `## Owner decisions and checks`
 and `## Before the next release`. The report says `roadmap: handed off (wt-roadmap.py done after

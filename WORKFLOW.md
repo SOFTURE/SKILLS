@@ -895,7 +895,8 @@ spelling.
 
 ```jsonc
 {
-  "schema_version": 3,                // 2 adds owner_queue[].id; 3 adds the owner fields (§12.1.1) and chat_language
+  "schema_version": 4,                // 2 adds owner_queue[].id; 3 adds the owner fields (§12.1.1) and chat_language;
+                                       // 4 adds owner_queue_pending
   "chat_language": "en",              // workflow.json chatLanguage, else language: the language of the owner fields
   "project": "Example clinic",         // workflow.json `project`, else the roadmap's, else the repository name; never null
   "mode": "autonomous", "main_branch": "main",
@@ -922,6 +923,10 @@ spelling.
       "answers": { "done": "…", "no": "…", "later": "…" },
       "refs": [ { "label": "Comparison", "path": "docs/ranking.md" } ], "origin": "search-v1" }
   ],
+  "owner_queue_pending": [             // owner entries that wait for items still to be built (not for the owner yet)
+    { "id": "oq-3b1c0d2e4f", "kind": "step", "source": "context/foundation/roadmap.md#Before the next release",
+      "item": "SR-3", "since": "2026-11-10", "text": "Check the filters on production (**SR-3**)", "after": ["SR-3"] }
+  ],
   "last_release": { "version": "v1.4.0", "date": "2026-10-02",   // as a closed roadmap recorded it (§5.2); the
                    "source": "context/foundation/archive/2026-09-30-roadmap.md" }   // portfolio asks the forge first
 }
@@ -939,6 +944,18 @@ is recorded, and the owner work the package-update routine records in `context/w
 | `decision` | open `- [ ]` entries under `## Owner decisions and checks` that are not owner steps; `routines.packageUpdates.hold` entries with `owner` (a bump held for the owner's decision, routines/package-updates.md) |
 | `step` | `owner step:` entries and manual-mode owner checks `(Manual N.M)`; open `## Before the next release` entries; `done_code` rows waiting for an owner step that has no entry; `**Owner step:**` / `**Owner check:**` lines of an open change's `## Roadmap handoff`; `routines.packageUpdates.ownerSteps` entries without `confirmed` |
 | `secret` | a `step` (or an owner hold) whose text names a secret, key, token, credential or password, also inside an environment variable name (`SOFTURE_EMAIL_KEY_SECRET`) |
+
+**An entry never asks the owner about an item that is not built yet.** An open entry that names items of its own
+roadmap (`**XX-N**` in its line, `what` or `steps`) waits until every one of them is `done` or `done_code`: until
+then it is listed under `owner_queue_pending`, with `after` naming the items still to be merged, and an aggregator
+shows it as "after the roadmap", never as waiting for the owner. This holds for every `## Before the next release`
+entry and for the steps and checks under `## Owner decisions and checks`; a decision, a secret, and a step for a
+`blocked` item (what the build waits for) reach the owner at once. An entry that names no item belongs to work
+already merged (a package bump, a migration) and is never held. Once its items are merged the entry enters
+`owner_queue` with the same `id`. The release word is never hand-written: it comes from the `done_code` rows.
+In autonomous mode the doctor notes such entries (`owner-entry-before-item`, a note, never a failure): a check the
+run can do after the deploy belongs in the item's done-when or plan (`rules/AGENTS.md`, Operating mode:
+autonomous), not with the owner.
 
 A queued roadmap itself is never an entry: it waits for the owner's word by definition and is listed only under
 `queued` (§5.1). The queue holds only what really blocks work: owner steps, secrets, the release word and owner
