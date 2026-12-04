@@ -81,6 +81,7 @@ Each problem is one line `FAIL <code> <path>: <what>`. Fix the file it names, ne
 | `baseline-stale` | a baselined failure is fixed: `doctor.py --baseline` rewrites the file without it (commit it) |
 | `ci-doctor-trigger` | the workflow's `context-doctor` job misses pushes to `mainBranch`: give its `on:` `pull_request` and `push` with `branches: [<mainBranch>]`, drop any `paths`/`paths-ignore` filter and the job's `if:` (never baselined) |
 | `owner-entry-incomplete` | a note, not a failure: an open owner entry without a title, `why`, `steps` or `answers` (WORKFLOW §12.1.1), so an aggregator can only show it as a paragraph. `--sweep` lists each one under `incomplete`; complete them as below ("Complete the owner entries") |
+| `owner-entry-before-item` | a note, not a failure (autonomous mode only): an open owner entry names roadmap items that are not merged yet, so `state.json` lists it under `owner_queue_pending` (WORKFLOW §12.1). If the run can do the check after the deploy, move it into the item's done-when or plan and drop the entry; keep only a paid call, a secret or account, or a reserved taste call. Never hand-write the release word: the `done_code` rows derive it |
 | `owner-entry-put-off` | a note, not a failure: an open `## Owner decisions and checks` entry that still carries `(later: #N)` (the settle shape before 0.37.0). Move the item to `roadmaps/roadmap-later.md` under a new ID and tick the entry `— later: #N → <new ID>` (WORKFLOW §8.6) |
 
 ## Mechanical repairs: `--fix`
@@ -223,7 +224,8 @@ script run creates it.
 - `open_changes`, `updated_at` and owner-queue entries from open changes are refreshed on every write
   and never make the file stale, so a change branch that edits its own `change.md` keeps a green doctor.
 - `owner_queue` reads only what is live (WORKFLOW §12.1): an unticked entry left in an archived roadmap
-  is a failure to settle, not something that waits for the owner.
+  is a failure to settle, not something that waits for the owner. An entry that names items not merged yet
+  waits under `owner_queue_pending` (with `after`) and enters the queue, keeping its `id`, once they are.
 - Cockpit issues (label `cockpit`, WORKFLOW §8.6) live on the forge, not in `state.json`;
   an aggregator reads both. The exception is a package bump's owner work, which the package-update
   routine records in `context/workflow.json` (`routines.packageUpdates`: holds with `owner`,

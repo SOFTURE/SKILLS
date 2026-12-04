@@ -62,7 +62,7 @@ class StateFieldsTest(unittest.TestCase):
 
     def test_an_entry_without_fields_keeps_its_line_and_gets_its_origin(self) -> None:
         state = self.state()
-        self.assertEqual(state["schema_version"], 3)
+        self.assertEqual(state["schema_version"], context_state.SCHEMA_VERSION)
         self.assertEqual(state["chat_language"], "en")
         entry = self.entry(state)
         self.assertEqual(entry["text"], OLD_LINE[len("- [ ] "):])

@@ -17,7 +17,9 @@ entry that waits for the owner. The queue is built only from what is live: the a
 queued roadmaps, the open changes, the pre-release steps of the newest closed roadmap until its
 release is recorded, and the owner work of package bumps in `context/workflow.json` (`routines.packageUpdates`:
 holds with `owner`, `ownerSteps` without `confirmed`). An unticked entry left in any other archived roadmap is history to settle
-(the doctor's `archived-roadmap-open-checks`), never an owner-queue item. The schema ships next to this script
+(the doctor's `archived-roadmap-open-checks`), never an owner-queue item. An entry that names items of its roadmap
+not merged yet waits under `owner_queue_pending` (with `after`) and enters the queue, keeping its `id`, once they are
+(`unbuilt_items`). The schema ships next to this script
 (`../references/state.schema.json`). A reader needs this one file per repository instead of parsing
 the markdown.
 
@@ -51,7 +53,7 @@ import sys
 
 sys.dont_write_bytecode = True  # no __pycache__ inside the consumer's .claude/skills
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 STATE_PATH = "context/state.json"
 WORKFLOW_PATH = "context/workflow.json"
 ROADMAP_PATH = "context/foundation/roadmap.md"
@@ -478,6 +480,29 @@ def open_checkboxes(lines: list[str]) -> list[str]:
     return [block["text"] for block in open_owner_blocks(lines)]
 
 
+def unbuilt_items(block: dict, statuses: dict[str, str], release: bool) -> list[str]:
+    """The items of this roadmap an owner entry waits for: named and not yet `done` / `done_code` (WORKFLOW §12.1).
+
+    An owner check of an item that is not merged yet asks the owner to verify something that does not exist. So an
+    entry naming items (`**XX-N**` in its line, `what` or `steps`) waits until every one of them is merged; an item
+    another roadmap owns is not counted. Under `## Owner decisions and checks` (`release` False) only a step waits,
+    and never for a `blocked` item: a step that unblocks its item is what the build waits for. An entry that names no
+    item never waits: it belongs to work already merged (a package bump, a migration), and the release word itself
+    is derived from the `done_code` rows, never written by hand.
+    """
+    named = " ".join([block["text"], block.get("what") or "", *(block.get("steps") or [])])
+    ids = list(dict.fromkeys(match.group("id") for match in ITEM_REF_RE.finditer(named)))
+    waiting = []
+    for ident in ids:
+        status = statuses.get(ident)
+        if status is None or status in DONE_STATUSES or status in ("dropped", "carried"):
+            continue
+        if not release and status == "blocked":
+            continue
+        waiting.append(ident)
+    return waiting
+
+
 def _kind(block: dict, default: str) -> str:
     """The kind of an owner entry: its `kind:` field, else `default`; a step that names a secret is a `secret`."""
     kind = block.get("kind") if block.get("kind") in ("step", "decision", "secret") else default
@@ -498,10 +523,13 @@ def _owner_entries(path: str, text: str, rows: list[dict], fallback_since: str,
 
     With `archived` (only the newest closed roadmap whose `## Summary` records no release yet), just its
     open `## Before the next release` steps count: the close comes before the release (WORKFLOW §5.2).
+    An entry that waits for items still to be built carries `after` (`unbuilt_items`): `build_state` lists it
+    under `owner_queue_pending`, not in the queue.
     """
     entries: list[dict] = []
     parts = sections(text)
     ids_with_entry: set[str] = set()
+    statuses = {row["id"]: row["status"] for row in rows}
     for block in ([] if archived else open_owner_blocks(parts.get(OWNER_SECTION, []))):
         line = block["text"]
         ref = ITEM_REF_RE.search(line)
@@ -511,14 +539,18 @@ def _owner_entries(path: str, text: str, rows: list[dict], fallback_since: str,
                      else "decision")
         if item:
             ids_with_entry.add(item)
-        entries.append({"kind": kind, "source": f"{path}#{OWNER_SECTION}", "item": item,
-                        "since": _date_in(line) or fallback_since, **_fields_of(block)})
+        entry = {"kind": kind, "source": f"{path}#{OWNER_SECTION}", "item": item,
+                 "since": _date_in(line) or fallback_since, **_fields_of(block)}
+        after = unbuilt_items(block, statuses, release=False) if kind == "step" else []
+        entries.append({**entry, "after": after} if after else entry)
     for block in open_owner_blocks(parts.get(RELEASE_SECTION, [])):
         line = block["text"]
         ref = ITEM_REF_RE.search(line)
-        entries.append({"kind": _kind(block, "step"),
-                        "source": f"{path}#{RELEASE_SECTION}", "item": ref.group("id") if ref else None,
-                        "since": _date_in(line) or fallback_since, **_fields_of(block)})
+        entry = {"kind": _kind(block, "step"),
+                 "source": f"{path}#{RELEASE_SECTION}", "item": ref.group("id") if ref else None,
+                 "since": _date_in(line) or fallback_since, **_fields_of(block)}
+        after = unbuilt_items(block, statuses, release=True)
+        entries.append({**entry, "after": after} if after else entry)
     waiting_release = []
     for row in ([] if archived else rows):
         if row["status"] != "done_code":
@@ -820,8 +852,11 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
 
     owner_queue += _package_update_entries(workflow, today)
 
-    owner_queue = carry_identity(owner_queue, (prior or {}).get("owner_queue") or [])
-    owner_queue.sort(key=lambda entry: (entry["since"] or "", entry["source"], entry["text"]))
+    prior_entries = [*((prior or {}).get("owner_queue") or []), *((prior or {}).get("owner_queue_pending") or [])]
+    entries = carry_identity(owner_queue, prior_entries)
+    entries.sort(key=lambda entry: (entry["since"] or "", entry["source"], entry["text"]))
+    owner_queue = [entry for entry in entries if not entry.get("after")]
+    owner_queue_pending = [entry for entry in entries if entry.get("after")]
 
     state = {
         "schema_version": SCHEMA_VERSION,
@@ -834,6 +869,7 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
         "queued": queued,
         "open_changes": open_changes,
         "owner_queue": owner_queue,
+        "owner_queue_pending": owner_queue_pending,
         "last_release": _last_release(reader),
     }
     return state
@@ -1005,8 +1041,9 @@ def comparable(state: dict | None) -> dict | None:
     if state is None:
         return None
     kept = {key: value for key, value in state.items() if key not in VOLATILE_FIELDS}
-    kept["owner_queue"] = [entry for entry in kept.get("owner_queue") or []
-                           if not str(entry.get("source", "")).startswith(VOLATILE_SOURCES)]
+    for key in ("owner_queue", "owner_queue_pending"):
+        kept[key] = [entry for entry in kept.get(key) or []
+                     if not str(entry.get("source", "")).startswith(VOLATILE_SOURCES)]
     return kept
 
 

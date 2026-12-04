@@ -51,6 +51,8 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
                                   a "later" answer moves the item to roadmaps/roadmap-later.md (WORKFLOW.md §8.6)
   owner-entry-incomplete          (a note, not a failure; `--sweep` lists each one) an owner-queue entry without a
                                   short title, `why`, `steps` and `answers` in chatLanguage (WORKFLOW.md §12.1)
+  owner-entry-before-item         (a note, not a failure; autonomous mode) an open owner check that names roadmap
+                                  items not merged yet: state.json lists it under owner_queue_pending (WORKFLOW.md §12.1)
 
 `--fix` repairs what is mechanical (an archived change's status; an archived index row whose target
 moved or was deleted on purpose, found through git history; a dropped Progress item, normalised) and prints every edit; see doctor_fix.py. It is a dry run unless
@@ -644,6 +646,31 @@ def check_incomplete_entries(reader) -> list[Finding]:
     return findings
 
 
+def check_entries_before_items(reader) -> list[Finding]:
+    """In autonomous mode, a note per file whose owner checks name items that are not merged yet (WORKFLOW §12.1).
+
+    `context_state.py` already keeps such entries out of `owner_queue` (`owner_queue_pending`). In autonomous mode a
+    check the run can do after the deploy belongs in the item's plan, not with the owner; manual mode is left alone.
+    """
+    state = build_state(reader)
+    if state["mode"] != "autonomous":
+        return []
+    by_file: dict[str, list[dict]] = {}
+    for entry in state.get("owner_queue_pending") or []:
+        by_file.setdefault(entry["source"].split("#", 1)[0], []).append(entry)
+    findings = []
+    for path, entries in by_file.items():
+        items = ", ".join(sorted({ident for entry in entries for ident in entry["after"]},
+                                 key=lambda ident: (ident.split("-")[0], int(ident.split("-")[1]))))
+        findings.append(Finding("owner-entry-before-item", path,
+                                f"{len(entries)} owner entr{'y names' if len(entries) == 1 else 'ies name'} items not "
+                                f"merged yet ({items}); they wait outside the owner queue until then. In autonomous "
+                                "mode a check the run can do after the deploy goes into the item's done-when or plan, "
+                                "not to the owner; keep only a paid call, a secret or account, or a reserved taste "
+                                "call (WORKFLOW.md §12.1)", severity="note"))
+    return findings
+
+
 def run_checks(reader, root: str | None = None, baseline: bool = True) -> list[Finding]:
     """Every finding for the project `reader` sees. `root` (a git checkout) enables the history check.
 
@@ -655,7 +682,7 @@ def run_checks(reader, root: str | None = None, baseline: bool = True) -> list[F
     findings: list[Finding] = []
     for check in (check_main_roadmap, check_archived_changes, check_archived_roadmaps,
                   check_queued_and_backlog, check_roadmap_shape, check_indexes, check_ci,
-                  check_put_off_entries, check_incomplete_entries):
+                  check_put_off_entries, check_incomplete_entries, check_entries_before_items):
         findings += check(reader)
     findings += check_state(reader, root)
     return apply_baseline(reader, findings) if baseline else findings

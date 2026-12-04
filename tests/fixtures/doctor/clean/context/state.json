@@ -1,10 +1,10 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "project": "Example clinic",
   "mode": "autonomous",
   "main_branch": "main",
   "chat_language": "en",
-  "updated_at": "2026-11-20T11:05:05Z",
+  "updated_at": "2026-12-04T09:24:43Z",
   "active_roadmap": {
     "slug": "search",
     "title": "Roadmap search: visitors find what they look for",
@@ -126,6 +126,7 @@
       "text": "**SR-5**: choose the ranking provider and open the account. Gates SR-5."
     }
   ],
+  "owner_queue_pending": [],
   "last_release": {
     "version": "v1.4.0",
     "date": "2026-10-02",
