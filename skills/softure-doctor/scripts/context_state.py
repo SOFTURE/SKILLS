@@ -243,14 +243,22 @@ def frontmatter(text: str) -> dict:
     if not match:
         return fields
     for line in match.group(1).splitlines():
-        pair = re.match(r"^([A-Za-z_][\w-]*):\s*(.*?)\s*(?:#.*)?$", line)
+        pair = re.match(r"^([A-Za-z_][\w-]*):(.*)$", line)
         if not pair:
             continue
-        value = pair.group(2).strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
+        value = scalar_value(pair.group(2))
         fields[pair.group(1)] = None if value in ("", "null", "~") else value
     return fields
+
+
+def scalar_value(raw: str) -> str:
+    """A one-line YAML scalar: a quoted value keeps everything inside its quotes (`#` included); an unquoted
+    value is cut at a comment, that is `#` preceded by whitespace (or opening the value)."""
+    value = raw.strip()
+    quoted = re.match(r"^(\"([^\"]*)\"|'([^']*)')(?:\s+#.*)?\s*$", value)
+    if quoted:
+        return quoted.group(2) if quoted.group(2) is not None else quoted.group(3)
+    return re.sub(r"(?:^|\s+)#.*$", "", value).strip()
 
 
 def sections(text: str) -> dict[str, list[str]]:
