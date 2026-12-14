@@ -244,6 +244,52 @@ class RoadmapSyncTest(unittest.TestCase):
                       self.git("--git-dir", self.origin, "log", "-1", "--format=%s", "main", cwd=self._tmp.name))
         self.assertRegex(roadmap, r"\| \*\*WK-2\*\* .*\| ready \|")
 
+    def merge_one(self, handoff: list[str], config_extra: dict | None = None) -> str:
+        """Merge only `search-titles` with `handoff`, run the sync, and return WK-1's row on origin."""
+        self.setup_main()
+        if config_extra:
+            config = {"mode": "autonomous", "mainBranch": "main", "worktree": {"cloudState": "action"}, **config_extra}
+            self.write("context/workflow.json", json.dumps(config) + "\n")
+            self.git("commit", "-q", "-am", "config")
+            self.git("push", "-q", "origin", "main")
+        self.archive_on_branch("search-titles", "search-titles", handoff)
+        self.git("merge", "-q", "--no-ff", "-m", "merge search-titles", "search-titles")
+        self.git("push", "-q", "origin", "main")
+        result = self.run_py(SCRIPT, "sync", "--push")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.roadmap_text = self.origin_file("context/foundation/roadmap.md")
+        return next(line for line in self.roadmap_text.splitlines() if line.startswith("| **WK-1**"))
+
+    def test_sync_reads_a_handoff_written_without_bold_keys(self) -> None:
+        row = self.merge_one(["- Status: done_code (2026-12-14; waiting: release)",
+                              "- Done: a title search finds the page, wrapped over",
+                              "  two lines",
+                              "- Owner step: set SEARCH_KEY in production (secret only the owner has)",
+                              "  - why: only the owner holds the key",
+                              "- Before the next release: check the search on staging"])
+        self.assertTrue(row.endswith("| done_code (2026-12-14; waiting: release) |"), row)
+        self.assertIn("- **WK-1** `search-titles`: a title search finds the page, wrapped over; archived in",
+                      self.roadmap_text)
+        self.assertIn("- [ ] **WK-1**: owner step: set SEARCH_KEY in production (secret only the owner has)",
+                      self.roadmap_text)
+        self.assertIn("- [ ] check the search on staging (**WK-1**)", self.roadmap_text)
+        state = json.loads(self.origin_file("context/state.json"))
+        self.assertTrue(any("SEARCH_KEY" in entry["text"] for entry in state["owner_queue"]))
+
+    def test_sync_without_a_status_waits_for_the_release_when_the_owner_releases(self) -> None:
+        row = self.merge_one(["- Done: a title search finds the page"])
+        self.assertRegex(row, r"\| done_code \(\d{4}-\d{2}-\d{2}; waiting: release\) \|$")
+
+    def test_sync_without_a_status_is_done_when_the_project_releases_itself(self) -> None:
+        row = self.merge_one(["- Done: a title search finds the page"], {"release": {"owner": False}})
+        self.assertTrue(row.endswith("| autonomous | done |"), row)
+
+    def test_an_indented_field_is_not_read_as_a_handoff_key(self) -> None:
+        row = self.merge_one(["- **Status:** done", "- **Owner step:** rotate the key",
+                              "  - done: the key is rotated"])
+        self.assertTrue(row.endswith("| autonomous | done |"), row)
+        self.assertNotIn("- **WK-1** `search-titles`: the key is rotated", self.roadmap_text)
+
     def test_sync_with_nothing_merged_only_refreshes_a_stale_state(self) -> None:
         self.setup_main()
         self.write("context/state.json", "{}\n")

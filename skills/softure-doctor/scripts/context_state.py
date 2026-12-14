@@ -65,7 +65,7 @@ VOLATILE_FIELDS = ("updated_at", "open_changes")
 # Owner-queue entries from these sources are refreshed like open_changes: a change branch edits them.
 VOLATILE_SOURCES = ("context/changes/",)
 HANDOFF_SECTION = "Roadmap handoff"
-HANDOFF_OWNER_RE = re.compile(r"^- \*\*Owner (?P<what>step|check):\*\*\s*(?P<text>.+)$")
+HANDOFF_OWNER_RE = re.compile(r"^- (?:\*\*)?Owner (?P<what>step|check):(?:\*\*)?\s*(?P<text>.+)$")
 
 ROW_RE = re.compile(r"^\|\s*\*\*(?P<id>[A-Z]+-\d+)\*\*\s*\|")
 ID_RE = re.compile(r"\b[A-Z]+-\d+\b")
