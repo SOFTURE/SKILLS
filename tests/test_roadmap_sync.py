@@ -1,0 +1,340 @@
+"""Tests for `worktree.cloudState: "action"`: `wt-roadmap.py sync` (the post-merge roadmap-sync workflow), the
+no-op session commands, the doctor's view of the mode and the installer's `roadmap-sync` subcommand.
+
+    python3 -m unittest discover -s tests
+
+Each test builds a throwaway repository with a bare `origin`, two items on the roadmap and their open changes, then
+lets two "pull requests" archive their change on branches cut from the same commit, as parallel threads do.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.path.join(ROOT, "skills", "softure-worktree", "scripts", "wt-roadmap.py")
+DOCTOR = os.path.join(ROOT, "skills", "softure-doctor", "scripts", "doctor.py")
+INSTALL = os.path.join(ROOT, "scripts", "install.mjs")
+sys.dont_write_bytecode = True  # the package ships skills/, so no __pycache__ may land there
+sys.path.insert(0, os.path.join(ROOT, "skills", "softure-doctor", "scripts"))
+import context_state  # noqa: E402
+
+GIT_ENV = {
+    "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.com",
+    "GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.com",
+    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+}
+ROADMAP = """---
+updated: 2026-01-01
+---
+# Roadmap
+
+| ID | Change | Outcome | Prerequisites | Mode | Status |
+| --- | --- | --- | --- | --- | --- |
+| **WK-1** | `search-titles` | a title search finds the page | — | autonomous | ready |
+| **WK-2** | `export-pages` | pages export as PDF | — | autonomous | ready |
+| **WK-3** | `old-item` | an item released earlier | — | autonomous | done |
+
+### WK-1: Search titles
+- **Change ID:** `search-titles`
+- **Status:** ready
+
+### WK-2: Export pages
+- **Change ID:** `export-pages`
+- **Status:** ready
+
+### WK-3: Old item
+- **Change ID:** `old-item`
+- **Status:** done
+
+## Owner decisions and checks
+
+## Done
+- **WK-3** `old-item`: an item released earlier; archived in `archive/2025-12-01-old-item/`
+"""
+SYNC_WORKFLOW = """name: roadmap-sync
+on:
+  push:
+    branches: [main]
+jobs:
+  roadmap-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npx softure-skills roadmap-sync --push
+"""
+
+
+def change_md(change_id: str, status: str, handoff: list[str] | None = None) -> str:
+    text = f"---\nchange_id: {change_id}\ncreated: 2026-01-01\nstatus: {status}\n---\n# {change_id}\n\n## Notes\n"
+    if handoff is not None:
+        text += f"Archived 2026-01-02: {change_id} delivered.\n\n## Roadmap handoff\n" + "".join(
+            f"{line}\n" for line in handoff)
+    return text
+
+
+class RoadmapSyncTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.origin = os.path.join(self._tmp.name, "origin.git")
+        self.repo = os.path.join(self._tmp.name, "repo")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.origin], check=True, capture_output=True)
+        os.makedirs(self.repo)
+        self.git("init", "-q", "-b", "main")
+        self.git("remote", "add", "origin", self.origin)
+
+    # ------------------------------------------------------------ helpers
+
+    def git(self, *args: str, cwd: str | None = None) -> str:
+        env = {**os.environ, **GIT_ENV}
+        return subprocess.run(["git", *args], cwd=cwd or self.repo, env=env, check=True,
+                              capture_output=True, text=True).stdout
+
+    def write(self, path: str, content: str) -> None:
+        full = os.path.join(self.repo, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as fh:
+            fh.write(content)
+
+    def run_py(self, script: str, *args: str, cloud: bool = False, extra: dict | None = None,
+               cwd: str | None = None) -> subprocess.CompletedProcess:
+        env = {**os.environ, **GIT_ENV, **(extra or {})}
+        env.pop("CLAUDE_CODE_REMOTE", None)
+        env.pop("GITHUB_ACTIONS", None)
+        env.pop("GITHUB_OUTPUT", None)
+        env.update(extra or {})
+        if cloud:
+            env["CLAUDE_CODE_REMOTE"] = "true"
+        return subprocess.run([sys.executable, script, *args], cwd=cwd or self.repo, env=env,
+                              capture_output=True, text=True)
+
+    def setup_main(self, mode: str = "autonomous", workflow: bool = True) -> None:
+        config = {"mode": mode, "mainBranch": "main", "worktree": {"cloudState": "action"}}
+        self.write("context/workflow.json", json.dumps(config) + "\n")
+        self.write("context/foundation/roadmap.md", ROADMAP)
+        self.write("context/changes/search-titles/change.md", change_md("search-titles", "implementing"))
+        self.write("context/changes/export-pages/change.md", change_md("export-pages", "implementing"))
+        self.write("context/archive/2025-12-01-old-item/change.md",
+                   change_md("old-item", "archived", ["- **Status:** done_code (waiting: release)"]))
+        if workflow:
+            self.write(".github/workflows/roadmap-sync.yml", SYNC_WORKFLOW)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "initial")
+        self.assertEqual(self.run_py(os.path.join(ROOT, "skills", "softure-doctor", "scripts", "context_state.py"),
+                                     "write").returncode, 0)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "state")
+        self.git("push", "-q", "origin", "main")
+
+    def archive_on_branch(self, branch: str, change_id: str, handoff: list[str]) -> None:
+        """What an item thread's pull request carries in action mode: only its own change folder moves."""
+        self.git("checkout", "-q", "-b", branch, "main")
+        self.git("mv", f"context/changes/{change_id}", f"context/archive/2026-01-01-{change_id}")
+        self.write(f"context/archive/2026-01-01-{change_id}/change.md", change_md(change_id, "archived", handoff))
+        self.write(f"src/{change_id}.txt", f"code of {change_id}\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", f"chore(archive): close {change_id}")
+        self.git("checkout", "-q", "main")
+
+    def merge_both(self) -> None:
+        self.archive_on_branch("search-titles", "search-titles",
+                               ["- **Status:** done", "- **Done:** a title search finds the page"])
+        self.archive_on_branch("export-pages", "export-pages",
+                               ["- **Status:** done_code (waiting: release)", "- **Done:** pages export as PDF"])
+        self.git("merge", "-q", "--no-ff", "-m", "merge search-titles", "search-titles")
+        self.git("merge", "-q", "--no-ff", "-m", "merge export-pages", "export-pages")
+        self.git("push", "-q", "origin", "main")
+
+    def origin_file(self, path: str) -> str:
+        return self.git("--git-dir", self.origin, "show", f"main:{path}", cwd=self._tmp.name)
+
+    # ------------------------------------------------------------ sync
+
+    def test_parallel_item_branches_merge_without_conflicts(self) -> None:
+        self.setup_main()
+        self.archive_on_branch("search-titles", "search-titles", ["- **Status:** done"])
+        self.archive_on_branch("export-pages", "export-pages", ["- **Status:** done"])
+        self.git("merge", "-q", "--no-ff", "-m", "merge search-titles", "search-titles")
+        # The second branch was cut before the first merge; it merges cleanly with no back-merge of main.
+        merged = subprocess.run(["git", "merge", "--no-ff", "-m", "merge export-pages", "export-pages"],
+                                cwd=self.repo, env={**os.environ, **GIT_ENV}, capture_output=True, text=True)
+        self.assertEqual(merged.returncode, 0, merged.stdout + merged.stderr)
+        changed = self.git("diff", "--name-only", "main~2", "main").split()
+        self.assertNotIn("context/foundation/roadmap.md", changed)
+        self.assertNotIn("context/state.json", changed)
+
+    def test_sync_push_marks_every_merged_item_and_regenerates_state(self) -> None:
+        self.setup_main()
+        self.merge_both()
+        output = os.path.join(self._tmp.name, "github_output")
+        result = self.run_py(SCRIPT, "sync", "--push", extra={"GITHUB_OUTPUT": output})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("docs(roadmap): sync after merge: WK-1 done, WK-2 done_code", result.stdout)
+        roadmap = self.origin_file("context/foundation/roadmap.md")
+        self.assertIn("| autonomous | done |", roadmap.split("\n")[7])
+        self.assertRegex(roadmap, r"\| \*\*WK-2\*\* .*\| done_code \(\d{4}-\d{2}-\d{2}; waiting: release\) \|")
+        self.assertIn("- **WK-1** `search-titles`: a title search finds the page; archived in "
+                      "`archive/2026-01-01-search-titles/`", roadmap)
+        self.assertIn("- **WK-2** `export-pages`: pages export as PDF", roadmap)
+        self.assertIn("| **WK-3** | `old-item` | an item released earlier | — | autonomous | done |", roadmap)
+        self.git("fetch", "-q", "origin", "main")
+        self.assertIsNone(context_state.staleness(context_state.GitReader(self.repo, "origin/main")))
+        self.assertEqual(self.git("diff", "--name-only", "main", "origin/main").split(),
+                         ["context/foundation/roadmap.md", "context/state.json"])
+        with open(output, encoding="utf-8") as fh:
+            written = fh.read()
+        self.assertIn("pushed=true\n", written)
+        self.assertIn(f"sha={self.git('rev-parse', 'origin/main').strip()}\n", written)
+
+    def test_sync_is_idempotent(self) -> None:
+        self.setup_main()
+        self.merge_both()
+        self.assertEqual(self.run_py(SCRIPT, "sync", "--push").returncode, 0)
+        head = self.git("ls-remote", self.origin, "refs/heads/main").split()[0]
+        output = os.path.join(self._tmp.name, "github_output")
+        again = self.run_py(SCRIPT, "sync", "--push", extra={"GITHUB_OUTPUT": output})
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("already in sync", again.stdout)
+        self.assertEqual(self.git("ls-remote", self.origin, "refs/heads/main").split()[0], head)
+        with open(output, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "pushed=false\n")
+
+    def test_sync_builds_on_origin_not_on_a_stale_checkout(self) -> None:
+        self.setup_main()
+        self.merge_both()
+        other = os.path.join(self._tmp.name, "other")
+        self.git("clone", "-q", self.origin, other, cwd=self._tmp.name)
+        with open(os.path.join(other, "NOTES.txt"), "w", encoding="utf-8") as fh:
+            fh.write("pushed meanwhile\n")
+        self.git("add", "NOTES.txt", cwd=other)
+        self.git("commit", "-q", "-m", "a later merge", cwd=other)
+        self.git("push", "-q", "origin", "main", cwd=other)
+        result = self.run_py(SCRIPT, "sync", "--push")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.git("--git-dir", self.origin, "log", "--format=%s", "-3", "main", cwd=self._tmp.name).splitlines()
+        self.assertEqual(log[:2], ["docs(roadmap): sync after merge: WK-1 done, WK-2 done_code", "a later merge"])
+
+    def test_sync_without_push_fast_forwards_the_checkout(self) -> None:
+        self.setup_main()
+        self.merge_both()
+        result = self.run_py(SCRIPT, "sync")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("WK-1 done", self.git("log", "-1", "--format=%s"))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertNotEqual(self.git("rev-parse", "main"), self.git("rev-parse", "origin/main"))
+
+    def test_sync_reports_an_item_it_cannot_settle_and_settles_the_rest(self) -> None:
+        self.setup_main()
+        self.archive_on_branch("search-titles", "search-titles", ["- **Status:** done"])
+        self.archive_on_branch("export-pages", "export-pages",
+                               ["- **Status:** done_code (waiting: owner check 2.1)",
+                                "- **Owner check:** the PDF reads well (Manual 2.1)"])
+        self.git("merge", "-q", "--no-ff", "-m", "m1", "search-titles")
+        self.git("merge", "-q", "--no-ff", "-m", "m2", "export-pages")
+        self.git("push", "-q", "origin", "main")
+        result = self.run_py(SCRIPT, "sync", "--push", extra={"GITHUB_ACTIONS": "true"})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("::error title=roadmap-sync::export-pages:", result.stdout)
+        roadmap = self.origin_file("context/foundation/roadmap.md")
+        self.assertIn("docs(roadmap): sync after merge: WK-1 done",
+                      self.git("--git-dir", self.origin, "log", "-1", "--format=%s", "main", cwd=self._tmp.name))
+        self.assertRegex(roadmap, r"\| \*\*WK-2\*\* .*\| ready \|")
+
+    def test_sync_with_nothing_merged_only_refreshes_a_stale_state(self) -> None:
+        self.setup_main()
+        self.write("context/state.json", "{}\n")
+        self.git("commit", "-q", "-am", "break the state")
+        self.git("push", "-q", "origin", "main")
+        result = self.run_py(SCRIPT, "sync", "--push")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("docs(roadmap): sync after merge: context/state.json", result.stdout)
+        self.assertEqual(self.origin_file("context/foundation/roadmap.md"), ROADMAP)
+
+    def test_sync_dry_run_commits_nothing(self) -> None:
+        self.setup_main()
+        self.merge_both()
+        head = self.git("rev-parse", "HEAD")
+        result = self.run_py(SCRIPT, "sync", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("settles WK-1 done", result.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+
+    def test_sync_rejects_unknown_arguments(self) -> None:
+        self.setup_main()
+        result = self.run_py(SCRIPT, "sync", "--force")
+        self.assertNotEqual(result.returncode, 0)
+
+    # ------------------------------------------------------------ session commands in action mode
+
+    def test_cloud_session_commands_commit_nothing(self) -> None:
+        self.setup_main()
+        self.git("checkout", "-q", "-b", "search-titles")
+        head = self.git("rev-parse", "HEAD")
+        for args in (("open", "search-titles"), ("stage", "search-titles", "plan"), ("ready", "search-titles"),
+                     ("done", "search-titles")):
+            result = self.run_py(SCRIPT, *args, cloud=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("roadmap-sync workflow", result.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+        self.assertEqual(self.git("ls-remote", self.origin, "refs/heads/main").split()[0],
+                         self.git("rev-parse", "main").strip())
+
+    # ------------------------------------------------------------ doctor
+
+    def test_doctor_notes_a_stale_state_in_action_mode_and_fails_when_strict(self) -> None:
+        self.setup_main()
+        self.write("context/foundation/roadmap.md", ROADMAP.replace("a title search finds the page | —",
+                                                                     "a title search finds any page | —", 1))
+        relaxed = self.run_py(DOCTOR)
+        self.assertEqual(relaxed.returncode, 0, relaxed.stdout)
+        self.assertIn("note state-stale", relaxed.stdout.replace("note  ", "note "))
+        strict = self.run_py(DOCTOR, "--strict-state")
+        self.assertEqual(strict.returncode, 1, strict.stdout)
+        self.assertIn("FAIL state-stale", strict.stdout)
+
+    def test_doctor_fails_without_a_sync_workflow(self) -> None:
+        self.setup_main(workflow=False)
+        result = self.run_py(DOCTOR)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL roadmap-sync-missing .github/workflows", result.stdout)
+
+    def test_doctor_ignores_the_sync_outside_action_mode(self) -> None:
+        self.setup_main(workflow=False)
+        self.write("context/workflow.json", json.dumps({"mode": "autonomous", "mainBranch": "main"}) + "\n")
+        result = self.run_py(DOCTOR)
+        self.assertNotIn("roadmap-sync-missing", result.stdout)
+
+    # ------------------------------------------------------------ installer
+
+    def test_installer_subcommand_runs_the_sync(self) -> None:
+        self.setup_main()
+        self.merge_both()
+        env = {**os.environ, **GIT_ENV}
+        env.pop("CLAUDE_CODE_REMOTE", None)
+        result = subprocess.run(["node", INSTALL, "roadmap-sync", "--push"], cwd=self.repo, env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("WK-1 done", result.stdout)
+
+    def test_installer_prints_the_sync_workflow_when_it_is_missing(self) -> None:
+        self.setup_main(workflow=False)
+        self.write(".github/workflows/doctor.yml", "jobs:\n  context-doctor:\n    runs-on: x\n")
+        env = {**os.environ, **GIT_ENV, "CI": "true"}
+        result = subprocess.run(["node", INSTALL, "--target", self.repo, "--dry-run"], cwd=self.repo, env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("softure-skills roadmap-sync --push", result.stdout)
+        self.assertIn("actions/workflows/doctor.yml/dispatches", result.stdout)
+        self.assertIn("group: roadmap-sync", result.stdout)
+        self.write(".github/workflows/roadmap-sync.yml", SYNC_WORKFLOW)
+        again = subprocess.run(["node", INSTALL, "--target", self.repo, "--dry-run"], cwd=self.repo, env=env,
+                               capture_output=True, text=True)
+        self.assertNotIn("roadmap-sync --push", again.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

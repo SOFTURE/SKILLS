@@ -198,6 +198,18 @@ expensive (a pre-push hook without a cheap path for `context/`-only pushes,
 WORKFLOW §2 → CI minutes) and a coordinator assigns the items — then the
 assignment, not a claim on `<main>`, keeps two sessions off one item, so A1
 takes the item it was given and does not need `origin/<main>` to show it free.
+**`worktree.cloudState: "action"`** keeps the branch as clean as `"main"` (no
+roadmap row, no `context/state.json`, A4 archives with `--handoff`) but pushes
+nothing to `origin/<main>` either: points 1, 6 and 7 print a note and commit
+nothing, and the project's `roadmap-sync` workflow (`npx softure-skills
+roadmap-sync --push`, one run at a time on every push to `<main>`) writes the
+`done` row from the archived handoff and regenerates the state right after the
+merge. Parallel pull requests then never conflict on those files, a merge of
+`<main>` into the branch is needed only for real code overlap, and after the
+merge the thread checks the workflow's commit instead of running `done`.
+`done --verified` and `done_code --waiting` (post-deploy) still commit on the
+session branch.
+
 Default `"main"` is the flow below: the roadmap state lives on `origin/<main>`,
 live for every stage, and the branch never edits `roadmap.md`.
 

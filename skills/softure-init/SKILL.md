@@ -157,7 +157,7 @@ only when it was detected or the user asked for it:
 | `integration.cadence` | `"change"` (every change runs the suite before archive) | the user wants one run per roadmap (`"roadmap"`) |
 | `integration.lookup` | every call starts a run | the project stores results per commit (e.g. a git note) and has a command that prints one |
 | `integration.coveredByRelease` | `false` | the release pipeline runs the same full suite on the released commit |
-| `worktree.cloudState` | `"main"` (roadmap state on the main branch, branches never edit `roadmap.md`) | the user runs cloud sessions whose pre-push hook has no cheap path for `context/`-only pushes and wants the state on the branch (`"branch"`) |
+| `worktree.cloudState` | `"main"` (roadmap state on the main branch, branches never edit `roadmap.md`; `"action"` when cloud sessions may not push the main branch: a post-merge workflow writes it) | the user runs cloud sessions whose pre-push hook has no cheap path for `context/`-only pushes and wants the state on the branch (`"branch"`) |
 | `evidence` | no store: evidence is kept locally and reported as not durable | step 6 picked a store (the one optional key besides `research.sources` that `--auto` writes) |
 | `research.sources` | none | step 2 found docs, ADRs or a PRD (interactive: listed in the plan; `--auto`: only paths that exist) |
 | `install` | gitignore the skills, inject all rule sections | the user wants committed skills or fewer rule sections (the language section always ships; `allowNonEnglishCode: true` only on the owner's explicit word) |
