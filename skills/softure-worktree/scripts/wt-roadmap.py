@@ -122,6 +122,10 @@ ID_RE = re.compile(r"^\| \*\*([A-Z]+-\d+)\*\* \|")
 STAGE_RE = re.compile(r"(in_progress\*{0,2} \()([^,;)]*)(, since )")
 READY_RE = re.compile(r"(\*{0,2})in_progress(\*{0,2}) \([^,;)]*, since [0-9-]+; ")
 HANDOFF_RE = re.compile(r"^- \*\*(?P<key>[^*]+):\*\* ?(?P<value>.*)$")
+# The same keys written without bold (`- Status: …`), as hand-written handoffs often are. Only unindented lines and
+# only the handoff's own keys, so an owner field (`  - why: …`) or a wrapped value never reads as a key.
+PLAIN_HANDOFF_RE = re.compile(r"^- (?P<key>Status|Done|Owner check|Owner step|Before the next release): ?(?P<value>.*)$",
+                              re.IGNORECASE)
 # Owner fields under a handoff line (WORKFLOW §12.1): `  - title: …`, `  - why: …`, `  - steps:` with a numbered list,
 # `  - done: …`, `  - no: …`, `  - later: …`, `  - refs: …`, and the optional `kind`, `what`, `origin`.
 FIELD_ORDER = ("kind", "why", "what", "steps", "done", "yes", "no", "later", "refs", "origin")
@@ -209,13 +213,14 @@ def read_handoff(repo: str, rev: str, change_id: str) -> dict:
                 handoff["outcome"] = archived["outcome"]
         if section != "Roadmap handoff":
             continue
-        match = HANDOFF_RE.match(line.strip())
+        match = HANDOFF_RE.match(line.strip()) or PLAIN_HANDOFF_RE.match(line.rstrip())
         if not match:
             continue
         handoff["found"] = True
         key, value = match["key"].strip().lower(), match["value"].strip()
         last, field = ((key, value) if key in FIELD_KEYS else None), None
         if key == "status":
+            handoff["status_given"] = True
             waiting = DONE_CODE_RE.match(value)
             handoff["status"] = "done_code" if waiting else "done"
             handoff["waiting"] = waiting["waiting"] if waiting else None
@@ -491,10 +496,18 @@ def load_handoff(repo: str, rev: str, mode: str, change_id: str, arg: str | None
     if mode not in ("done", "done_code"):
         return None, mode, arg
     handoff = read_handoff(repo, rev, change_id)
+    config = load_config(repo)
+    if not handoff.get("status_given") and (config.get("release") or {}).get("owner", True):
+        # Without a status the item cannot be called released: with `release.owner` it waits for the owner's release.
+        handoff["status"], handoff["waiting"] = "done_code", "release"
     if not handoff["found"]:
-        print(f"note: {handoff['archive']}change.md has no `## Roadmap handoff` — status `done` unless forced, "
+        print(f"note: {handoff['archive']}change.md has no `## Roadmap handoff` — status "
+              f"`{done_status(handoff, 'done', None, 'today').split(' (')[0]}` unless forced, "
               f"no owner-check or release lines", file=sys.stderr)
-    autonomous = load_config(repo).get("mode") == "autonomous"
+    elif not handoff.get("status_given"):
+        print(f"note: {handoff['archive']}change.md's handoff has no `Status:` line — status "
+              f"`{done_status(handoff, 'done', None, 'today').split(' (')[0]}`", file=sys.stderr)
+    autonomous = config.get("mode") == "autonomous"
     return apply_autonomy(handoff, mode, arg, autonomous, verified)
 
 
