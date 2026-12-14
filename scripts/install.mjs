@@ -15,6 +15,8 @@
 //   softure-skills doctor --protection      does the main branch require every pull-request CI job (forge, `gh`)
 //   softure-skills doctor --audit           high or critical advisories in any npm dependency (registry, `npm audit`)
 //   softure-skills state [write|print|check] regenerate context/state.json (default: write)
+//   softure-skills roadmap-sync [--push]    post-merge step of worktree.cloudState "action": mark merged items done
+//                                           and regenerate context/state.json on the main branch (WORKFLOW.md §2)
 //   softure-skills portfolio [<repo> ...] [--owner] [--json]   read-only table across many repositories
 //
 // Per-project choices live in context/workflow.json -> "install" (all optional):
@@ -44,12 +46,53 @@ const MODE_HEADING = "## Operating mode: ";
 const MODES = ["manual", "autonomous"];
 const DEFAULT_MODE = "manual";
 const DOCTOR_SCRIPTS = path.join(PACKAGE_ROOT, "skills", "softure-doctor", "scripts");
-// Subcommand -> [script, default arguments]. Each runs with the caller's working directory.
+const WORKTREE_SCRIPTS = path.join(PACKAGE_ROOT, "skills", "softure-worktree", "scripts");
+// Subcommand -> [script, default arguments, fixed leading arguments]. Each runs with the caller's working directory.
 const SUBCOMMANDS = {
   doctor: [path.join(DOCTOR_SCRIPTS, "doctor.py"), []],
   state: [path.join(DOCTOR_SCRIPTS, "context_state.py"), ["write"]],
   portfolio: [path.join(PACKAGE_ROOT, "scripts", "portfolio.py"), []],
+  "roadmap-sync": [path.join(WORKTREE_SCRIPTS, "wt-roadmap.py"), [], ["sync"]],
 };
+// worktree.cloudState "action": item branches never write roadmap.md or context/state.json; this workflow writes both
+// on the main branch after every merge, one run at a time, so parallel pull requests never conflict on them.
+const SYNC_WORKFLOW_YAML = (version, branch, doctorFile = "doctor.yml") => [
+  "name: roadmap-sync",
+  "",
+  "on:",
+  "  push:",
+  `    branches: [${branch}]`,
+  "  workflow_dispatch:",
+  "",
+  "# One run at a time; a queued run is replaced by a newer one, which settles everything the older would have.",
+  "concurrency:",
+  "  group: roadmap-sync",
+  "  cancel-in-progress: false",
+  "",
+  "permissions:",
+  "  contents: write  # push the sync commit to the main branch",
+  "  actions: write   # start the context-doctor workflow on the sync commit (a GITHUB_TOKEN push starts no workflow)",
+  "",
+  "jobs:",
+  "  roadmap-sync:",
+  "    runs-on: ubuntu-latest",
+  "    timeout-minutes: 5",
+  "    steps:",
+  "      - uses: actions/checkout@v4",
+  "        with:",
+  `          ref: ${branch}`,
+  "      - id: sync",
+  "        run: |",
+  "          git config user.name \"github-actions[bot]\"",
+  "          git config user.email \"41898282+github-actions[bot]@users.noreply.github.com\"",
+  `          npx --yes --package @softure-ai/skills@${version} softure-skills roadmap-sync --push`,
+  "        env:",
+  "          npm_config_ignore_scripts: \"true\"",
+  "      - if: steps.sync.outputs.pushed == 'true'",
+  "        env:",
+  "          GH_TOKEN: ${{ github.token }}",
+  `        run: gh api -X POST "repos/\${{ github.repository }}/actions/workflows/${doctorFile}/dispatches" -f ref=${branch}`,
+].join("\n");
 const CI_LINE = "npx softure-skills doctor";
 // The CI job that runs the doctor has this fixed name, so a reader (portfolio --source api, an aggregator)
 // finds its check run on the main branch's head. No paths filter and no condition: it runs on every push.
@@ -102,8 +145,8 @@ function ensureCockpitLabel(projectRoot, previous, options) {
 }
 
 function runSubcommand(name, args) {
-  const [script, defaults] = SUBCOMMANDS[name];
-  const result = spawnSync("python3", [script, ...(args.length > 0 ? args : defaults)], { stdio: "inherit" });
+  const [script, defaults, fixed = []] = SUBCOMMANDS[name];
+  const result = spawnSync("python3", [script, ...fixed, ...(args.length > 0 ? args : defaults)], { stdio: "inherit" });
   if (result.error) {
     console.error(`[softure-skills] ${name} needs python3 on PATH: ${result.error.message}`);
     return 1;
@@ -122,6 +165,24 @@ function pinProject(projectRoot, workflowConfig, options) {
   if (result.error || result.status !== 0) return null;
   const line = result.stdout.trim();
   return line ? line : null;
+}
+
+// The workflow file that holds the context-doctor job (the sync starts it on its own commit); doctor.yml by default.
+function doctorWorkflowFile(projectRoot) {
+  const dir = path.join(projectRoot, ".github", "workflows");
+  if (!fs.existsSync(dir)) return "doctor.yml";
+  const hit = fs.readdirSync(dir).filter((name) => /\.ya?ml$/.test(name))
+    .find((name) => hasCiJob(fs.readFileSync(path.join(dir, name), "utf8")));
+  return hit ?? "doctor.yml";
+}
+
+// Whether a workflow of the project runs the post-merge roadmap sync.
+function syncInCi(projectRoot) {
+  const dir = path.join(projectRoot, ".github", "workflows");
+  if (!fs.existsSync(dir)) return false;
+  return fs.readdirSync(dir)
+    .filter((name) => /\.ya?ml$/.test(name))
+    .some((name) => /softure-skills\s+roadmap-sync|wt-roadmap\.py\s+sync/.test(fs.readFileSync(path.join(dir, name), "utf8")));
 }
 
 // How the project's GitHub workflows run the doctor: "named" (in a job whose id or name is CI_JOB),
@@ -361,6 +422,9 @@ function install(options) {
   const ci = doctorInCi(projectRoot);
   const branch = readWorkflowConfig(projectRoot).mainBranch || null;
   const shownBranch = branch ?? "main";
+  if (readWorkflowConfig(projectRoot).worktree?.cloudState === "action" && !syncInCi(projectRoot)) {
+    console.log(`${prefix} CI: worktree.cloudState is "action", so add this workflow under .github/workflows/: after every merge it marks the merged items done and regenerates context/state.json on ${shownBranch} (WORKFLOW.md §2):\n${SYNC_WORKFLOW_YAML(PACKAGE.version, shownBranch, doctorWorkflowFile(projectRoot))}`);
+  }
   if (ci === "none") {
     console.log(`${prefix} CI: once \`${CI_LINE}\` exits 0 (rollout: doctor --fix, doctor --sweep; WORKFLOW.md §12.4), add this workflow under .github/workflows/ (or the job to one with the same \`on:\`): it runs on every pull request and every push to ${shownBranch}, documentation-only changes included:\n${CI_WORKFLOW_YAML(PACKAGE.version, shownBranch)}`);
   } else if (ci === "unnamed") {
@@ -386,4 +450,4 @@ try {
   process.exit(isPostinstall ? 0 : 1);
 }
 
-export { CI_JOB, CI_LINE, COCKPIT_LABEL, hasCiJob, replaceManagedBlock, selectRuleSections };
+export { CI_JOB, CI_LINE, COCKPIT_LABEL, SYNC_WORKFLOW_YAML, hasCiJob, replaceManagedBlock, selectRuleSections };

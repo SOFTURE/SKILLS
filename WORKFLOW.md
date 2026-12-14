@@ -78,7 +78,11 @@ or languages.
     "maxParallel": 4,
     "cloudState": "main"            // cloud sessions: "main" pushes the claim, every stage and the final done to origin/<main>
                                     // at once (default; branches never edit roadmap.md, so merging <main> in never conflicts
-                                    // on it); "branch" commits them on the session branch only, <main> changes only by the merge
+                                    // on it); "branch" commits them on the session branch only, <main> changes only by the merge;
+                                    // "action": no session writes roadmap.md or context/state.json; the `roadmap-sync` workflow
+                                    // (`npx softure-skills roadmap-sync --push` on every push to <main>, one run at a time)
+                                    // marks each merged item done from its archived handoff and regenerates the state on <main>,
+                                    // so parallel pull requests never conflict on those two files and no session pushes <main>
   },
   "roadmap": { "sizes": false },    // optional: true lets softure-roadmap write a relative size (S / M / L) per item and
                                     // a `### Slices` block (§5); default: only when the owner asks for sizes
@@ -170,7 +174,11 @@ Parallel sessions push often, and every push can start the project's CI. The ski
 The project's side: when the git hooks already run the gates (`pre-commit`, `pre-push`), CI does not need to
 repeat them on every pushed branch. A pre-push hook needs a cheap path for a push whose changed files are all
 under `context/` (the roadmap commits of `wt-roadmap.py`): skip typecheck, lint and tests, keep the language
-check. Without it every stage costs a full suite, which is what `cloudState: "branch"` works around. Run CI on pull requests, on the main branch or on demand, skip
+check. Without it every stage costs a full suite, which is what `cloudState: "branch"` works around, at the price of
+a conflict on `roadmap.md` and `context/state.json` in every pair of parallel pull requests. `cloudState: "action"`
+removes both costs: sessions push only their own branches, and a workflow writes the roadmap state on `<main>` after
+each merge (the installer prints it; the doctor's `roadmap-sync-missing` fails without it). Stages are then not
+visible on `<main>` between the claim and the merge: the coordinator's thread list carries them. Run CI on pull requests, on the main branch or on demand, skip
 the gates for changes that touch only documents, and cancel superseded runs (`concurrency`). The one step that
 does run on documentation-only changes is `npx softure-skills doctor` (§12): it takes seconds and checks exactly
 the files those changes edit.

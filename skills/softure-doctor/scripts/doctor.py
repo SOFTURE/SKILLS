@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """softure-doctor: check the `context/` contract of a project (WORKFLOW.md §12) and exit non-zero on drift.
 
-    doctor.py [--root <dir>] [--json]
+    doctor.py [--root <dir>] [--json] [--strict-state]
     doctor.py --fix [--write] [--json]    mechanical repairs of history (dry run unless --write)
     doctor.py --sweep [--json] [--no-forge]  every remaining failure as a worklist with evidence (read-only;
                                           asks the forge through `gh` about post-merge steps unless --no-forge)
@@ -41,7 +41,12 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
                                   (a markdown link, or a cell that is only a path in a file column; a mention
                                   in a description cell is not a link)
   state-missing                   context/state.json is missing although the project has written it before
-  state-stale                     context/state.json does not match the markdown
+  state-stale                     context/state.json does not match the markdown (with `worktree.cloudState:
+                                  "action"` a note, since the roadmap-sync workflow writes it on the main
+                                  branch after each merge; `--strict-state` makes it a failure again)
+  roadmap-sync-missing            `worktree.cloudState` is "action" but no workflow under .github/workflows/ runs
+                                  `softure-skills roadmap-sync` on pushes to the main branch, so nothing marks
+                                  merged items done
   baseline-stale                  context/doctor-baseline.json lists a failure that is fixed (remove it), or is unreadable
   ci-doctor-trigger               a workflow under .github/workflows/ whose `context-doctor` job does not run on every
                                   push to `mainBranch` (no `push` trigger for it, a `paths`/`paths-ignore` filter, an
@@ -542,7 +547,29 @@ def ever_written(root: str | None) -> bool | None:
     return log.returncode == 0 and bool(log.stdout.strip())
 
 
-def check_state(reader, root: str | None) -> list[Finding]:
+def synced_by_action(reader) -> bool:
+    """`worktree.cloudState: "action"`: branches never write state.json; the roadmap-sync workflow does on main."""
+    worktree = read_workflow(reader).get("worktree")
+    return isinstance(worktree, dict) and worktree.get("cloudState") == "action"
+
+
+SYNC_COMMAND_RE = re.compile(r"softure-skills\s+roadmap-sync|wt-roadmap\.py\s+sync")
+
+
+def check_roadmap_sync(reader) -> list[Finding]:
+    """With cloudState "action" a workflow must run the post-merge sync, or merged items never leave the roadmap."""
+    if not synced_by_action(reader):
+        return []
+    for name, is_dir in reader.listdir(".github/workflows"):
+        if not is_dir and re.search(r"\.ya?ml$", name) and SYNC_COMMAND_RE.search(
+                reader.read(f".github/workflows/{name}") or ""):
+            return []
+    return [Finding("roadmap-sync-missing", ".github/workflows",
+                    'worktree.cloudState is "action" but no workflow runs `npx softure-skills roadmap-sync --push` '
+                    "on pushes to the main branch; add the one the installer prints (WORKFLOW.md §2)")]
+
+
+def check_state(reader, root: str | None, strict: bool = False) -> list[Finding]:
     if not reader.exists("context"):
         return []
     problem = staleness(reader)
@@ -554,6 +581,10 @@ def check_state(reader, root: str | None) -> list[Finding]:
                             "missing, but git history holds it: regenerate it (`npx softure-skills state`) and commit")]
         return [Finding("state-missing", STATE_PATH,
                         "not written yet; the next wt-roadmap.py, softure-archive or softure-roadmap run creates it",
+                        severity="note")]
+    if synced_by_action(reader) and not strict:
+        return [Finding("state-stale", STATE_PATH,
+                        f"{problem}; the roadmap-sync workflow regenerates it on the main branch after the merge",
                         severity="note")]
     return [Finding("state-stale", STATE_PATH,
                     f"{problem}; regenerate it (`npx softure-skills state`) and commit")]
@@ -671,7 +702,7 @@ def check_entries_before_items(reader) -> list[Finding]:
     return findings
 
 
-def run_checks(reader, root: str | None = None, baseline: bool = True) -> list[Finding]:
+def run_checks(reader, root: str | None = None, baseline: bool = True, strict_state: bool = False) -> list[Finding]:
     """Every finding for the project `reader` sees. `root` (a git checkout) enables the history check.
 
     With `baseline` (the default) a failure listed in context/doctor-baseline.json is reported with severity
@@ -682,9 +713,9 @@ def run_checks(reader, root: str | None = None, baseline: bool = True) -> list[F
     findings: list[Finding] = []
     for check in (check_main_roadmap, check_archived_changes, check_archived_roadmaps,
                   check_queued_and_backlog, check_roadmap_shape, check_indexes, check_ci,
-                  check_put_off_entries, check_incomplete_entries, check_entries_before_items):
+                  check_put_off_entries, check_incomplete_entries, check_entries_before_items, check_roadmap_sync):
         findings += check(reader)
-    findings += check_state(reader, root)
+    findings += check_state(reader, root, strict_state)
     return apply_baseline(reader, findings) if baseline else findings
 
 
@@ -947,6 +978,7 @@ def main(argv: list[str] | None = None) -> int:
     do_baseline = _take(args, "--baseline")
     do_protection = _take(args, "--protection")
     do_audit = _take(args, "--audit")
+    strict_state = _take(args, "--strict-state")
     root = None
     if "--root" in args:
         k = args.index("--root")
@@ -978,7 +1010,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_sweep(reader, root, git_root, as_json, use_forge=not no_forge)
     if do_baseline:
         return run_baseline(reader, root, git_root)
-    findings = run_checks(reader, git_root)
+    findings = run_checks(reader, git_root, strict_state=strict_state)
     failures = [f for f in findings if f.severity == "fail"]
     if as_json:
         print(json.dumps({"root": root, "failures": [f.as_dict() for f in failures],

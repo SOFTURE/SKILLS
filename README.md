@@ -62,6 +62,16 @@ incomplete. `npx softure-skills state` regenerates `context/state.json`, which t
 scripts otherwise write themselves. When nothing names the project, its first run (and the installer) writes the
 repository name into `context/workflow.json` → `project`, so the name no longer depends on how the repository was cloned.
 
+**Roadmap state written after the merge** (`worktree.cloudState: "action"`, WORKFLOW §2). Item pull requests
+never touch `context/foundation/roadmap.md` or `context/state.json`, so parallel pull requests stop conflicting on
+them and none needs a back-merge of the main branch for them. A `roadmap-sync` workflow (the installer prints it;
+the doctor fails with `roadmap-sync-missing` until one exists) runs `npx softure-skills roadmap-sync --push` on
+every push to the main branch, one run at a time: every row whose change is archived there but not yet `done`
+gets the `done` edit from the archived handoff, `context/state.json` is regenerated, and one commit is pushed with
+the workflow's token. Then it starts the `context-doctor` workflow on that commit. Rolling it out: set
+`"worktree": {"cloudState": "action"}` in `context/workflow.json`, add the printed workflow, and give
+Actions write access to the main branch (a protected branch needs a bypass for GitHub Actions or a token).
+
 **Rolling out to an existing project** (WORKFLOW §12.4). A project that adopted the package earlier
 usually fails on history. Put it right, in this order, one pass per repository:
 

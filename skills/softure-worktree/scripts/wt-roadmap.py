@@ -7,6 +7,7 @@
     wt-roadmap.py done  <change-id> [--verified "<evidence>"] [--dry-run]
     wt-roadmap.py done_code <change-id> --waiting "<what>" [--verified "<evidence>"] [--dry-run]
     wt-roadmap.py released <tag>                   [--dry-run]
+    wt-roadmap.py sync [--push]                    [--dry-run]
     (cloud sessions additionally: [--cloud] [--branch <branch>] — see below)
 
 `open`  — status -> **in_progress** (research, since <today>; worktree `../<repo>-<id>`, branch `<id>`[; note])
@@ -31,6 +32,15 @@
           `foundation/archive/`). A roadmap closed before its release gets the same settling and its `Release:`
           line. One commit, `context/state.json` included; a re-run commits nothing (wt_release.py).
 
+`sync` — the post-merge step of `worktree.cloudState: "action"`, run by the `roadmap-sync` workflow on every push
+          to the main branch (`npx softure-skills roadmap-sync --push`): every roadmap row whose change is archived
+          on the main branch but whose status is not yet `done`, `done_code`, `dropped` or `carried` gets the `done`
+          edit from its `## Roadmap handoff`, and `context/state.json` is regenerated. One commit on top of
+          `origin/<main>` (`--push`; a lost race refetches and recomputes) or of HEAD (without it). Idempotent: a
+          run with nothing to settle commits nothing, and a merge the workflow missed is caught by the next one.
+          An item it cannot settle (no single archive folder, an `Owner check:` in autonomous mode) is reported
+          and the run exits 1 after committing the rest.
+
 Autonomous mode (`mode: "autonomous"` in context/workflow.json): the run verifies its own checks, so
 `done` refuses a handoff that still carries `Owner check:` lines or a `waiting: owner check …`
 status, and `done_code --waiting` refuses an owner-check text. Verify the checks, then re-run with
@@ -41,6 +51,12 @@ once the run checked the pipeline, health endpoint and logs): `done --verified "
 `done_code --waiting "…" --verified "…"` sets the new waiting text, the `## Done` line gets the
 evidence, and this item's open `(Manual N.M)` entries under `## Owner decisions and checks` are
 ticked with it.
+
+With `worktree.cloudState: "action"` no session writes the roadmap or `context/state.json` at all: cloud
+sessions' `open`, `stage`, `ready` and plain `done` print a note and commit nothing, branches carry only their
+own change folders, and the `roadmap-sync` workflow (`sync --push`, above) writes both on the main branch after
+each merge. Parallel pull requests then never conflict on those two files. `done --verified`, `done_code` and
+`released` (after a deploy) still commit on the session branch, as with "branch".
 
 Branches never edit roadmap.md (unless `worktree.cloudState` is "branch"): the roadmap state lives
 on the main branch, written only by this script, so merging the main branch into a change branch
@@ -796,7 +812,7 @@ def print_release_plan(repo: str, rev: str, files: dict[str, str | None], report
 
 
 def run_released(tag: str, dry: bool, cloud: bool) -> None:
-    branch_mode = cloud and (load_config().get("worktree") or {}).get("cloudState") == "branch"
+    branch_mode = cloud and cloud_state() in ("branch", "action")
     if cloud and not branch_mode:
         repo = git(".", "rev-parse", "--show-toplevel").strip()
         main = main_branch(repo)
@@ -860,11 +876,142 @@ def run_released(tag: str, dry: bool, cloud: bool) -> None:
         print(line)
 
 
+# ---------------------------------------------------------------- sync (cloudState "action")
+
+CLOSED_STATUSES = ("done", "dropped", "carried")
+ROW_CHANGE_RE = re.compile(r"^\| \*\*[A-Z]+-\d+\*\* \| `(?P<cid>[^`]+)` \|")
+ARCHIVE_DIR_RE = re.compile(r"^context/archive/[0-9]{4}-[0-9]{2}-[0-9]{2}-(?P<cid>.+)$")
+
+
+def cloud_state() -> str:
+    return str((load_config().get("worktree") or {}).get("cloudState") or "main")
+
+
+def archived_change_ids(repo: str, rev: str) -> set[str]:
+    listed = subprocess.run(["git", "-C", repo, "ls-tree", "-d", "--name-only", rev, "context/archive/"],
+                            capture_output=True, text=True)
+    return {m["cid"] for m in (ARCHIVE_DIR_RE.match(name) for name in listed.stdout.splitlines()) if m}
+
+
+def pending_change_ids(roadmap: str, archived: set[str]) -> list[str]:
+    """Change ids whose row is still open although the change is archived on the main branch."""
+    out = []
+    for line in roadmap.splitlines():
+        match = ROW_CHANGE_RE.match(line)
+        if not match or match["cid"] not in archived:
+            continue
+        if row_status(line).replace("*", "").strip().startswith(CLOSED_STATUSES):
+            continue
+        out.append(match["cid"])
+    return out
+
+
+def plan_sync(repo: str, rev: str) -> tuple[dict[str, str], list[str], list[str]]:
+    """(files to write, `<ID> <status>` labels of the settled items, problems) for the tree at `rev`."""
+    shown = subprocess.run(["git", "-C", repo, "show", f"{rev}:{ROADMAP}"], capture_output=True, text=True)
+    old = shown.stdout if shown.returncode == 0 else None
+    new = old
+    settled: list[str] = []
+    problems: list[str] = []
+    if old is not None:
+        repo_name = os.path.basename(repo)
+        for cid in pending_change_ids(old, archived_change_ids(repo, rev)):
+            try:
+                handoff, run_mode, run_arg = load_handoff(repo, rev, "done", cid)
+                candidate = edit(new, run_mode, cid, run_arg, repo_name, handoff=handoff)
+            except SystemExit as exc:  # the script's own refusals: report the item, settle the others
+                problems.append(f"{cid}: {exc.code}")
+                continue
+            new = candidate
+            lines = new.splitlines(keepends=True)
+            row = lines[find_row(lines, cid)]
+            settled.append(f"{item_id(row, cid)} {row_status(row).strip().split(' ')[0]}")
+    files: dict[str, str] = {}
+    if new is not None and new != old:
+        files[ROADMAP] = new
+    if context_state is not None:
+        reader = context_state.GitReader(repo, rev, dict(files))
+        if reader.exists("context"):
+            state = context_state.render_state(reader)
+            if state != reader.read(STATE):
+                files[STATE] = state
+    return files, settled, problems
+
+
+def commit_on(repo: str, base: str, files: dict[str, str], msg: str) -> str:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmpdir, "index")}
+        git(repo, "read-tree", base, env=env)
+        stage_files(repo, dict(files), env)
+        tree = git(repo, "write-tree", env=env).strip()
+        return git(repo, "commit-tree", tree, "-p", base, "-m", msg, env=env).strip()
+
+
+def sync_message(settled: list[str]) -> str:
+    what = ", ".join(settled) if settled else "context/state.json"
+    return f"docs(roadmap): sync after merge: {what}"
+
+
+def write_output(**values: str) -> None:
+    """Step outputs for the workflow (`pushed`, `sha`), when it runs in GitHub Actions."""
+    path = os.environ.get("GITHUB_OUTPUT")
+    if not path:
+        return
+    with open(path, "a", encoding="utf-8") as fh:
+        for key, value in values.items():
+            fh.write(f"{key}={value}\n")
+
+
+def report_problems(problems: list[str]) -> int:
+    for problem in problems:
+        prefix = "::error title=roadmap-sync::" if os.environ.get("GITHUB_ACTIONS") == "true" else "problem: "
+        print(f"{prefix}{problem}")
+    return 1 if problems else 0
+
+
+def run_sync(dry: bool, push: bool) -> int:
+    repo = git(".", "rev-parse", "--show-toplevel").strip()
+    main = main_branch(repo)
+    result = None
+    for attempt in range(6):
+        if push:
+            git(repo, "fetch", "-q", "origin", main)
+            base = git(repo, "rev-parse", f"origin/{main}").strip()
+        else:
+            base = git(repo, "rev-parse", "HEAD").strip()
+        files, settled, problems = plan_sync(repo, base)
+        if dry:
+            print_release_plan(repo, base, files, [f"settles {label}" for label in settled])
+            return report_problems(problems)
+        if not files:
+            print(f"roadmap and context/state.json on {main} already in sync — nothing to commit")
+            write_output(pushed="false")
+            return report_problems(problems)
+        msg = sync_message(settled)
+        sha = commit_on(repo, base, files, msg)
+        if not push:
+            git(repo, "merge", "-q", "--ff-only", sha)
+            print(f"{sha[:8]} {msg}")
+            return report_problems(problems)
+        result = subprocess.run(["git", "-C", repo, "push", "-q", "origin", f"{sha}:refs/heads/{main}"],
+                                capture_output=True, text=True)
+        if result.returncode == 0:
+            print(f"{sha[:8]} {msg} -> origin/{main}")
+            write_output(pushed="true", sha=sha)
+            return report_problems(problems)
+        time.sleep(2 + attempt * 2)
+    sys.exit(f"push to origin/{main} failed after 6 attempts: {result.stderr.strip()[:300] if result else ''}")
+
+
 def main() -> None:
     argv = sys.argv[1:]
     dry = "--dry-run" in argv
     cloud = "--cloud" in argv or os.environ.get("CLAUDE_CODE_REMOTE") == "true"
     args = [a for a in argv if a not in ("--dry-run", "--cloud")]
+    if args[:1] == ["sync"]:
+        if any(a not in ("sync", "--push") for a in args):
+            sys.exit(__doc__)
+        sys.exit(run_sync(dry, "--push" in args))
     if args[:1] == ["released"]:
         if len(args) != 2:
             sys.exit(__doc__)
@@ -897,7 +1044,12 @@ def main() -> None:
         sys.exit(__doc__)
     mode, change_id = args[0], args[1]
     arg = {"open": note, "stage": args[2] if mode == "stage" else None, "done_code": waiting}.get(mode)
-    if cloud and (load_config().get("worktree") or {}).get("cloudState") == "branch":
+    state_mode = cloud_state() if cloud else "local"
+    if state_mode == "action" and (mode in ("open", "stage", "ready") or (mode == "done" and not verified)):
+        print(f"cloudState=action: the roadmap-sync workflow writes `{mode}` of `{change_id}` on the main branch "
+              f"after the merge (from the archived change's handoff); nothing to commit here")
+        return
+    if state_mode in ("branch", "action"):
         run_cloud_branch(mode, change_id, arg, branch, dry, verified)
     elif cloud:
         run_cloud(mode, change_id, arg, branch, dry, verified)
