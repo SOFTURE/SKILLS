@@ -24,6 +24,7 @@ ROADMAP = "context/foundation/roadmap.md"
 ARCHIVE_DIR = "context/foundation/archive"
 CHANGES_DIR = "context/changes"
 BACKLOG_DIR = "context/backlog"
+QUEUED_DIR = "context/foundation/roadmaps"
 OWNER_SECTION = "Owner decisions and checks"
 RELEASE_SECTION = "Before the next release"
 
@@ -190,8 +191,32 @@ def set_frontmatter(text: str, key: str, value: str) -> str:
     return re.sub(rf"(?m)^{key}: .*$", f"{key}: {value}", text, count=1)
 
 
-def close_gates(text: str, listdir: Callable[[str], list[tuple[str, bool]]]) -> list[str]:
-    """Why the live roadmap cannot be closed by the release (empty: it can)."""
+def queued_change(name: str, live_ids: set[str], read: Callable[[str], str | None],
+                  listdir: Callable[[str], list[tuple[str, bool]]]) -> bool:
+    """Whether the open change folder `name` belongs to a queued roadmap, not to the live one (WORKFLOW §5.2).
+
+    `softure-roadmap` opens a change for every item it records, a queued roadmap's items included, so such a folder
+    waits in `context/changes/` for its own roadmap and never holds the live one's close. A folder the live roadmap's
+    rows name is always the live roadmap's. Otherwise it is queued when its `change.md` names a `roadmap:` with a
+    file in `foundation/roadmaps/`, or when a queued roadmap's row names it.
+    """
+    if name in live_ids:
+        return False
+    queued = {entry for entry, is_dir in listdir(QUEUED_DIR) if not is_dir and re.match(r"^roadmap-.+\.md$", entry)}
+    slug = frontmatter_value(read(f"{CHANGES_DIR}/{name}/change.md") or "", "roadmap")
+    if slug and f"roadmap-{slug}.md" in queued:
+        return True
+    return any(name == cid for entry in sorted(queued)
+               for _, _, cid in rows((read(f"{QUEUED_DIR}/{entry}") or "").splitlines(keepends=True)))
+
+
+def close_gates(text: str, listdir: Callable[[str], list[tuple[str, bool]]],
+                read: Callable[[str], str | None] = lambda _path: None) -> list[str]:
+    """Why the live roadmap cannot be closed by the release (empty: it can).
+
+    The folders in `context/changes/` that hold the close are the live roadmap's and the unlinked ones; a queued
+    roadmap's open change waits there for its own roadmap (`queued_change`).
+    """
     lines = text.splitlines(keepends=True)
     if not ARCHIVE_ORDER_RE.search(text):
         return ["the header does not order \"Archive roadmap: at the end\""]
@@ -203,7 +228,9 @@ def close_gates(text: str, listdir: Callable[[str], list[tuple[str, bool]]]) -> 
     left = open_entries(lines, OWNER_SECTION) + open_entries(lines, RELEASE_SECTION)
     if left:
         gates.append(f"{len(left)} open owner or pre-release entr{'y' if len(left) == 1 else 'ies'}")
-    changes = [name for name, _ in listdir(CHANGES_DIR) if name not in SKIP_IN_CHANGES]
+    live_ids = {cid for _, _, cid in found}
+    changes = [name for name, _ in listdir(CHANGES_DIR)
+               if name not in SKIP_IN_CHANGES and not queued_change(name, live_ids, read, listdir)]
     if changes:
         gates.append(f"context/changes/ holds {', '.join(changes)} (archive them first)")
     slug = frontmatter_value(text, "roadmap")
@@ -298,7 +325,7 @@ def settle(read: Callable[[str], str | None], listdir: Callable[[str], list[tupl
             report.append(f"roadmap.md: {', '.join(settled)} settled by {tag}")
         if new != old:
             new = re.sub(r"(?m)^updated: .*$", f"updated: {today}", new, count=1)
-        gates = close_gates(new, listdir)
+        gates = close_gates(new, listdir, read)
         if not gates:
             cids = {cid for _, _, cid in rows(new.splitlines(keepends=True))}
             target = archive_path(exists, today)

@@ -167,6 +167,53 @@ class ReleasedTest(unittest.TestCase):
         self.assertEqual([f.code for f in doctor.run_checks(reader, None) if f.severity == "fail"], [])
         self.assertEqual(self.git("status", "--porcelain"), "")
 
+    def queue_later_roadmap(self, link: str = "frontmatter") -> None:
+        """A queued roadmap `later` whose only item already has its open change in `context/changes/`."""
+        self.write("context/foundation/roadmaps/roadmap-later.md",
+                   "---\nproject: \"Shop\"\nroadmap: later\nversion: 1\nstatus: waiting\nbacklog: null\n"
+                   "trigger: \"the owner at the computer\"\n---\n\n# Roadmap later\n\n## At a glance\n\n"
+                   "| ID | Change | Outcome | Depends on | Mode | Status |\n| --- | --- | --- | --- | --- | --- |\n"
+                   "| **LA-1** | `bucket-credentials` | the bucket has its token | — | autonomous | "
+                   "blocked (owner at the computer) |\n")
+        meta = "roadmap_item: LA-1\nroadmap: later\n" if link == "frontmatter" else ""
+        self.write("context/changes/bucket-credentials/change.md",
+                   f"---\nchange_id: bucket-credentials\nstatus: new\n{meta}---\n\n## Intent\nThe token.\n")
+
+    def finished_roadmap(self) -> None:
+        self.write("context/foundation/roadmap.md", roadmap(
+            [("WK-8", "search-titles", "done_code (2026-01-02; waiting: release)")], owner=[], release=[]))
+        self.archive("search-titles")
+
+    def test_released_closes_the_roadmap_beside_a_queued_roadmaps_open_change(self) -> None:
+        for link in ("frontmatter", "row"):
+            with self.subTest(link=link):
+                self.tearDown()
+                self.setUp()
+                self.finished_roadmap()
+                self.queue_later_roadmap(link)
+                self.commit("WK-8 merged, LA-1 queued")
+                self.git("tag", "v1.2.0")
+                result = self.run_script("released", "v1.2.0")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                tree = self.git("ls-tree", "-r", "--name-only", "HEAD", "context").split()
+                self.assertNotIn("context/foundation/roadmap.md", tree)
+                self.assertTrue(any(re.match(r"context/foundation/archive/\d{4}-\d{2}-\d{2}-roadmap\.md$", path)
+                                    for path in tree), tree)
+                self.assertIn("context/changes/bucket-credentials/change.md", tree)
+                self.assertIn("context/foundation/roadmaps/roadmap-later.md", tree)
+                self.assertNotIn("archive them first", result.stdout + result.stderr)
+
+    def test_released_keeps_the_roadmap_open_while_an_unlinked_change_is_left(self) -> None:
+        self.finished_roadmap()
+        self.queue_later_roadmap()
+        self.write("context/changes/stray-fix/change.md", "---\nchange_id: stray-fix\nstatus: new\n---\n")
+        self.commit("WK-8 merged, a stray change left")
+        self.git("tag", "v1.2.0")
+        result = self.run_script("released", "v1.2.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("| autonomous | done |", self.show("context/foundation/roadmap.md"))
+        self.assertIn("context/changes/ holds stray-fix (archive them first)", result.stdout + result.stderr)
+
     def test_released_leaves_a_roadmap_without_the_archive_order_open(self) -> None:
         self.write("context/foundation/roadmap.md", roadmap(
             [("WK-8", "search-titles", "done_code (2026-01-02; waiting: release)")], owner=[], release=[],
