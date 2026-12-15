@@ -267,7 +267,8 @@ class RoadmapSyncTest(unittest.TestCase):
                               "- Owner step: set SEARCH_KEY in production (secret only the owner has)",
                               "  - why: only the owner holds the key",
                               "- Before the next release: check the search on staging"])
-        self.assertTrue(row.endswith("| done_code (2026-12-14; waiting: release) |"), row)
+        # The sync stamps the row with the day of the merge, not the handoff's date, so the test holds on any day.
+        self.assertRegex(row, r"\| done_code \(\d{4}-\d{2}-\d{2}; waiting: release\) \|$")
         self.assertIn("- **WK-1** `search-titles`: a title search finds the page, wrapped over; archived in",
                       self.roadmap_text)
         self.assertIn("- [ ] **WK-1**: owner step: set SEARCH_KEY in production (secret only the owner has)",

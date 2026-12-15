@@ -74,7 +74,7 @@ Read the PRD in full, not in excerpts.
 - **`--close`**: the main roadmap is realised; archive it per WORKFLOW §5.2. Check the four gates
   first and report every failing one at once: rows not `done` / `done_code` and not carried over,
   leftover folders in `context/changes/` (archive each through `softure-archive`, a change without a
-  plan included, before continuing), the full integration result on `<main>` when configured, and
+  plan included, before continuing; a queued roadmap's open change is not a leftover, WORKFLOW §5.2), the full integration result on `<main>` when configured, and
   open checks: the close **refuses** to archive while a `- [ ]` is left under `## Owner decisions and
   checks`. Settle each one first: tick it with its evidence (`— done: <sha | release | path>`), tick it
   as obsolete with the reason (`— obsolete: <reason>`), or carry it to the next or a queued roadmap's
