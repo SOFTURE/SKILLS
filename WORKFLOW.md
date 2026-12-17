@@ -76,13 +76,18 @@ or languages.
   "worktree": {
     "setup": ["npm ci", "cp ../{repo}/.env .env"],   // run inside a fresh worktree
     "maxParallel": 4,
-    "cloudState": "main"            // cloud sessions: "main" pushes the claim, every stage and the final done to origin/<main>
+    "cloudState": "main",           // cloud sessions: "main" pushes the claim, every stage and the final done to origin/<main>
                                     // at once (default; branches never edit roadmap.md, so merging <main> in never conflicts
                                     // on it); "branch" commits them on the session branch only, <main> changes only by the merge;
                                     // "action": no session writes roadmap.md or context/state.json; the `roadmap-sync` workflow
                                     // (`npx softure-skills roadmap-sync --push` on every push to <main>, one run at a time)
                                     // marks each merged item done from its archived handoff and regenerates the state on <main>,
                                     // so parallel pull requests never conflict on those two files and no session pushes <main>
+    "syncPush": "token"             // how the roadmap-sync commit reaches <main> ("action" only): "token" (default) pushes with
+                                    // the workflow's GITHUB_TOKEN, for a <main> that requires no status checks; "deploy-key"
+                                    // pushes over SSH with a write deploy key in the secret ROADMAP_SYNC_DEPLOY_KEY, for a
+                                    // <main> whose ruleset requires checks and lists "Deploy keys" as a bypass actor (GitHub
+                                    // Actions cannot be one); the installer prints the matching workflow and the owner's steps
   },
   "roadmap": { "sizes": false },    // optional: true lets softure-roadmap write a relative size (S / M / L) per item and
                                     // a `### Slices` block (§5); default: only when the owner asks for sizes
@@ -177,7 +182,10 @@ under `context/` (the roadmap commits of `wt-roadmap.py`): skip typecheck, lint 
 check. Without it every stage costs a full suite, which is what `cloudState: "branch"` works around, at the price of
 a conflict on `roadmap.md` and `context/state.json` in every pair of parallel pull requests. `cloudState: "action"`
 removes both costs: sessions push only their own branches, and a workflow writes the roadmap state on `<main>` after
-each merge (the installer prints it; the doctor's `roadmap-sync-missing` fails without it). Stages are then not
+each merge (the installer prints it; the doctor's `roadmap-sync-missing` fails without it). A `<main>` that requires
+status checks refuses the workflow token's push, so such a project sets `worktree.syncPush: "deploy-key"`: the workflow
+pushes with a write deploy key and the ruleset lists "Deploy keys" as a bypass actor (the doctor's `roadmap-sync-push`
+fails while the workflow does not read the key). Stages are then not
 visible on `<main>` between the claim and the merge: the coordinator's thread list carries them. Run CI on pull requests, on the main branch or on demand, skip
 the gates for changes that touch only documents, and cancel superseded runs (`concurrency`). The one step that
 does run on documentation-only changes is `npx softure-skills doctor` (§12): it takes seconds and checks exactly

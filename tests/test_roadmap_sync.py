@@ -383,5 +383,72 @@ class RoadmapSyncTest(unittest.TestCase):
         self.assertNotIn("roadmap-sync --push", again.stdout)
 
 
+    # ------------------------------------------------------------ deploy-key push (protected main branch)
+
+    def set_sync_push(self, push: str) -> None:
+        config = {"mode": "autonomous", "mainBranch": "main",
+                  "worktree": {"cloudState": "action", "syncPush": push}}
+        self.write("context/workflow.json", json.dumps(config) + "\n")
+
+    def run_installer(self) -> subprocess.CompletedProcess:
+        env = {**os.environ, **GIT_ENV, "CI": "true"}
+        return subprocess.run(["node", INSTALL, "--target", self.repo, "--dry-run"], cwd=self.repo, env=env,
+                              capture_output=True, text=True)
+
+    def test_doctor_fails_when_a_deploy_key_sync_pushes_with_the_token(self) -> None:
+        self.setup_main()
+        self.set_sync_push("deploy-key")
+        result = self.run_py(DOCTOR)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL roadmap-sync-push .github/workflows/roadmap-sync.yml", result.stdout)
+        self.write(".github/workflows/roadmap-sync.yml", SYNC_WORKFLOW.replace(
+            "    steps:\n", "    steps:\n      - uses: actions/checkout@v4\n        with:\n"
+            "          ssh-key: ${{ secrets.ROADMAP_SYNC_DEPLOY_KEY }}\n"))
+        self.assertNotIn("roadmap-sync-push", self.run_py(DOCTOR).stdout)
+
+    def test_doctor_fails_on_an_unknown_sync_push(self) -> None:
+        self.setup_main()
+        self.set_sync_push("app")
+        result = self.run_py(DOCTOR)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL roadmap-sync-push context/workflow.json", result.stdout)
+
+    def test_doctor_accepts_the_token_sync_by_default(self) -> None:
+        self.setup_main()
+        self.assertNotIn("roadmap-sync-push", self.run_py(DOCTOR).stdout)
+        self.set_sync_push("token")
+        self.assertNotIn("roadmap-sync-push", self.run_py(DOCTOR).stdout)
+
+    def test_installer_prints_the_deploy_key_workflow_and_the_owner_steps(self) -> None:
+        self.setup_main(workflow=False)
+        self.set_sync_push("deploy-key")
+        self.git("remote", "set-url", "origin", "git@github.com:acme/notes.git")
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ssh-key: ${{ secrets.ROADMAP_SYNC_DEPLOY_KEY }}", result.stdout)
+        self.assertIn("contents: read", result.stdout)
+        self.assertNotIn("contents: write", result.stdout)
+        self.assertNotIn("/dispatches", result.stdout)
+        self.assertIn("https://github.com/acme/notes/settings/keys/new", result.stdout)
+        self.assertIn("https://github.com/acme/notes/settings/secrets/actions/new: name ROADMAP_SYNC_DEPLOY_KEY",
+                      result.stdout)
+        self.assertIn('add "Deploy keys" to the bypass list', result.stdout)
+
+    def test_installer_asks_to_replace_a_token_sync_when_the_deploy_key_is_set(self) -> None:
+        self.setup_main()
+        self.set_sync_push("deploy-key")
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('worktree.syncPush is "deploy-key" but the roadmap-sync workflow pushes without', result.stdout)
+        self.assertIn("ssh-key: ${{ secrets.ROADMAP_SYNC_DEPLOY_KEY }}", result.stdout)
+
+    def test_installer_keeps_the_token_workflow_by_default(self) -> None:
+        self.setup_main(workflow=False)
+        result = self.run_installer()
+        self.assertIn("contents: write", result.stdout)
+        self.assertIn("/dispatches", result.stdout)
+        self.assertNotIn("ROADMAP_SYNC_DEPLOY_KEY", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -56,7 +56,15 @@ const SUBCOMMANDS = {
 };
 // worktree.cloudState "action": item branches never write roadmap.md or context/state.json; this workflow writes both
 // on the main branch after every merge, one run at a time, so parallel pull requests never conflict on them.
-const SYNC_WORKFLOW_YAML = (version, branch, doctorFile = "doctor.yml") => [
+// worktree.syncPush picks how the sync commit reaches a main branch:
+// - "token" (default): the workflow's GITHUB_TOKEN, for a main branch that requires no status checks. Such a push
+//   starts no other workflow, so the last step dispatches the doctor workflow on the sync commit.
+// - "deploy-key": an SSH deploy key with write access, kept in the secret ROADMAP_SYNC_DEPLOY_KEY, for a main branch
+//   whose ruleset requires status checks and lists "Deploy keys" as a bypass actor (GitHub Actions cannot be one).
+//   A deploy-key push starts the push workflows itself, so nothing is dispatched.
+const SYNC_PUSH_MODES = ["token", "deploy-key"];
+const SYNC_DEPLOY_KEY_SECRET = "ROADMAP_SYNC_DEPLOY_KEY";
+const SYNC_WORKFLOW_HEAD = (branch) => [
   "name: roadmap-sync",
   "",
   "on:",
@@ -69,18 +77,8 @@ const SYNC_WORKFLOW_YAML = (version, branch, doctorFile = "doctor.yml") => [
   "  group: roadmap-sync",
   "  cancel-in-progress: false",
   "",
-  "permissions:",
-  "  contents: write  # push the sync commit to the main branch",
-  "  actions: write   # start the context-doctor workflow on the sync commit (a GITHUB_TOKEN push starts no workflow)",
-  "",
-  "jobs:",
-  "  roadmap-sync:",
-  "    runs-on: ubuntu-latest",
-  "    timeout-minutes: 5",
-  "    steps:",
-  "      - uses: actions/checkout@v4",
-  "        with:",
-  `          ref: ${branch}`,
+];
+const SYNC_STEP = (version) => [
   "      - id: sync",
   "        run: |",
   "          git config user.name \"github-actions[bot]\"",
@@ -88,10 +86,61 @@ const SYNC_WORKFLOW_YAML = (version, branch, doctorFile = "doctor.yml") => [
   `          npx --yes --package @softure-ai/skills@${version} softure-skills roadmap-sync --push`,
   "        env:",
   "          npm_config_ignore_scripts: \"true\"",
-  "      - if: steps.sync.outputs.pushed == 'true'",
-  "        env:",
-  "          GH_TOKEN: ${{ github.token }}",
-  `        run: gh api -X POST "repos/\${{ github.repository }}/actions/workflows/${doctorFile}/dispatches" -f ref=${branch}`,
+];
+const SYNC_WORKFLOW_YAML = (version, branch, doctorFile = "doctor.yml", push = "token") => (push === "deploy-key"
+  ? [
+    ...SYNC_WORKFLOW_HEAD(branch),
+    `# The sync commit is pushed over SSH with the deploy key in the secret ${SYNC_DEPLOY_KEY_SECRET} (write access), which`,
+    `# the ${branch} ruleset lets bypass its required checks; that push starts the CI workflows on the commit by itself.`,
+    "permissions:",
+    "  contents: read",
+    "",
+    "jobs:",
+    "  roadmap-sync:",
+    "    runs-on: ubuntu-latest",
+    "    timeout-minutes: 5",
+    "    steps:",
+    "      - name: Deploy key present",
+    "        env:",
+    `          DEPLOY_KEY: \${{ secrets.${SYNC_DEPLOY_KEY_SECRET} }}`,
+    "        run: |",
+    "          [ -n \"$DEPLOY_KEY\" ] || {",
+    `            echo "::error title=roadmap-sync::the secret ${SYNC_DEPLOY_KEY_SECRET} is missing: add a deploy key with write access and its private key as that secret (README: Roadmap state written after the merge)"`,
+    "            exit 1",
+    "          }",
+    "      - uses: actions/checkout@v4",
+    "        with:",
+    `          ref: ${branch}`,
+    `          ssh-key: \${{ secrets.${SYNC_DEPLOY_KEY_SECRET} }}`,
+    ...SYNC_STEP(version),
+  ]
+  : [
+    ...SYNC_WORKFLOW_HEAD(branch),
+    "permissions:",
+    "  contents: write  # push the sync commit to the main branch",
+    "  actions: write   # start the context-doctor workflow on the sync commit (a GITHUB_TOKEN push starts no workflow)",
+    "",
+    "jobs:",
+    "  roadmap-sync:",
+    "    runs-on: ubuntu-latest",
+    "    timeout-minutes: 5",
+    "    steps:",
+    "      - uses: actions/checkout@v4",
+    "        with:",
+    `          ref: ${branch}`,
+    ...SYNC_STEP(version),
+    "      - if: steps.sync.outputs.pushed == 'true'",
+    "        env:",
+    "          GH_TOKEN: ${{ github.token }}",
+    `        run: gh api -X POST "repos/\${{ github.repository }}/actions/workflows/${doctorFile}/dispatches" -f ref=${branch}`,
+  ]).join("\n");
+// The owner's one-time setup of the deploy-key push; the key pair is made on the owner's machine, never in a session.
+const SYNC_DEPLOY_KEY_STEPS = (repoUrl, branch) => [
+  `1. ssh-keygen -t ed25519 -N "" -C roadmap-sync -f roadmap-sync`,
+  `2. ${repoUrl}/settings/keys/new: title "roadmap-sync", key = roadmap-sync.pub, tick "Allow write access"`,
+  `3. ${repoUrl}/settings/secrets/actions/new: name ${SYNC_DEPLOY_KEY_SECRET}, value = the whole file roadmap-sync`,
+  `4. ${repoUrl}/settings/rules: in the ruleset on ${branch}, add "Deploy keys" to the bypass list (Always allow)`,
+  "5. delete both key files",
 ].join("\n");
 const CI_LINE = "npx softure-skills doctor";
 // The CI job that runs the doctor has this fixed name, so a reader (portfolio --source api, an aggregator)
@@ -176,13 +225,21 @@ function doctorWorkflowFile(projectRoot) {
   return hit ?? "doctor.yml";
 }
 
-// Whether a workflow of the project runs the post-merge roadmap sync.
+// The text of the project's workflow that runs the post-merge roadmap sync, or "" when none does.
 function syncInCi(projectRoot) {
   const dir = path.join(projectRoot, ".github", "workflows");
-  if (!fs.existsSync(dir)) return false;
+  if (!fs.existsSync(dir)) return "";
   return fs.readdirSync(dir)
     .filter((name) => /\.ya?ml$/.test(name))
-    .some((name) => /softure-skills\s+roadmap-sync|wt-roadmap\.py\s+sync/.test(fs.readFileSync(path.join(dir, name), "utf8")));
+    .map((name) => fs.readFileSync(path.join(dir, name), "utf8"))
+    .find((text) => /softure-skills\s+roadmap-sync|wt-roadmap\.py\s+sync/.test(text)) ?? "";
+}
+
+// The repository's web address from the origin remote, for the owner's settings links; a placeholder without one.
+function repositoryUrl(projectRoot) {
+  const result = spawnSync("git", ["-C", projectRoot, "remote", "get-url", "origin"], { encoding: "utf8" });
+  const match = /github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\s*$/.exec(result.status === 0 ? result.stdout : "");
+  return match ? `https://github.com/${match[1]}` : "https://github.com/<owner>/<repo>";
 }
 
 // How the project's GitHub workflows run the doctor: "named" (in a job whose id or name is CI_JOB),
@@ -422,8 +479,19 @@ function install(options) {
   const ci = doctorInCi(projectRoot);
   const branch = readWorkflowConfig(projectRoot).mainBranch || null;
   const shownBranch = branch ?? "main";
-  if (readWorkflowConfig(projectRoot).worktree?.cloudState === "action" && !syncInCi(projectRoot)) {
-    console.log(`${prefix} CI: worktree.cloudState is "action", so add this workflow under .github/workflows/: after every merge it marks the merged items done and regenerates context/state.json on ${shownBranch} (WORKFLOW.md §2):\n${SYNC_WORKFLOW_YAML(PACKAGE.version, shownBranch, doctorWorkflowFile(projectRoot))}`);
+  const worktreeConfig = readWorkflowConfig(projectRoot).worktree ?? {};
+  if (worktreeConfig.cloudState === "action") {
+    const push = worktreeConfig.syncPush ?? "token";
+    const sync = syncInCi(projectRoot);
+    const syncYaml = () => SYNC_WORKFLOW_YAML(PACKAGE.version, shownBranch, doctorWorkflowFile(projectRoot), push);
+    const keySteps = () => `\nThe owner sets up the deploy key once:\n${SYNC_DEPLOY_KEY_STEPS(repositoryUrl(projectRoot), shownBranch)}`;
+    if (!SYNC_PUSH_MODES.includes(push)) {
+      console.log(`${prefix} ${WORKFLOW_CONFIG_PATH}: worktree.syncPush is "${push}"; use one of ${SYNC_PUSH_MODES.map((mode) => `"${mode}"`).join(", ")}`);
+    } else if (!sync) {
+      console.log(`${prefix} CI: worktree.cloudState is "action", so add this workflow under .github/workflows/: after every merge it marks the merged items done and regenerates context/state.json on ${shownBranch} (WORKFLOW.md §2):\n${syncYaml()}${push === "deploy-key" ? keySteps() : ""}`);
+    } else if (push === "deploy-key" && !sync.includes(SYNC_DEPLOY_KEY_SECRET)) {
+      console.log(`${prefix} CI: worktree.syncPush is "deploy-key" but the roadmap-sync workflow pushes without the secret ${SYNC_DEPLOY_KEY_SECRET}; replace it with this one (WORKFLOW.md §2):\n${syncYaml()}${keySteps()}`);
+    }
   }
   if (ci === "none") {
     console.log(`${prefix} CI: once \`${CI_LINE}\` exits 0 (rollout: doctor --fix, doctor --sweep; WORKFLOW.md §12.4), add this workflow under .github/workflows/ (or the job to one with the same \`on:\`): it runs on every pull request and every push to ${shownBranch}, documentation-only changes included:\n${CI_WORKFLOW_YAML(PACKAGE.version, shownBranch)}`);
@@ -450,4 +518,4 @@ try {
   process.exit(isPostinstall ? 0 : 1);
 }
 
-export { CI_JOB, CI_LINE, COCKPIT_LABEL, SYNC_WORKFLOW_YAML, hasCiJob, replaceManagedBlock, selectRuleSections };
+export { CI_JOB, CI_LINE, COCKPIT_LABEL, SYNC_DEPLOY_KEY_SECRET, SYNC_WORKFLOW_YAML, hasCiJob, replaceManagedBlock, selectRuleSections };
