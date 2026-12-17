@@ -33,7 +33,8 @@
           line. One commit, `context/state.json` included; a re-run commits nothing (wt_release.py).
 
 `sync` — the post-merge step of `worktree.cloudState: "action"`, run by the `roadmap-sync` workflow on every push
-          to the main branch (`npx softure-skills roadmap-sync --push`): every roadmap row whose change is archived
+          to the main branch (`npx softure-skills roadmap-sync --push`): every row of the active roadmap and of each
+          queued roadmap (`foundation/roadmaps/roadmap-<name>.md`, settled in its own file) whose change is archived
           on the main branch but whose status is not yet `done`, `done_code`, `dropped` or `carried` gets the `done`
           edit from its `## Roadmap handoff`, and `context/state.json` is regenerated. One commit on top of
           `origin/<main>` (`--push`; a lost race refetches and recomputes) or of HEAD (without it). Idempotent: a
@@ -893,6 +894,8 @@ def run_released(tag: str, dry: bool, cloud: bool) -> None:
 
 CLOSED_STATUSES = ("done", "dropped", "carried")
 ROW_CHANGE_RE = re.compile(r"^\| \*\*[A-Z]+-\d+\*\* \| `(?P<cid>[^`]+)` \|")
+QUEUED_DIR = "context/foundation/roadmaps"
+QUEUED_RE = re.compile(r"^context/foundation/roadmaps/roadmap-[^/]+\.md$")
 ARCHIVE_DIR_RE = re.compile(r"^context/archive/[0-9]{4}-[0-9]{2}-[0-9]{2}-(?P<cid>.+)$")
 
 
@@ -919,29 +922,42 @@ def pending_change_ids(roadmap: str, archived: set[str]) -> list[str]:
     return out
 
 
+def roadmap_paths(repo: str, rev: str) -> list[str]:
+    """The roadmap files at `rev` whose rows the sync settles: the active roadmap first, then every queued
+    thematic roadmap (`context/foundation/roadmaps/roadmap-<name>.md`), sorted by path. Items of a queued roadmap
+    run beside the active one, so their rows are settled in their own file after the merge too."""
+    listed = subprocess.run(["git", "-C", repo, "ls-tree", "--name-only", rev, f"{QUEUED_DIR}/"],
+                            capture_output=True, text=True)
+    queued = sorted(name for name in listed.stdout.splitlines() if QUEUED_RE.match(name))
+    return [ROADMAP, *queued]
+
+
 def plan_sync(repo: str, rev: str) -> tuple[dict[str, str], list[str], list[str]]:
     """(files to write, `<ID> <status>` labels of the settled items, problems) for the tree at `rev`."""
-    shown = subprocess.run(["git", "-C", repo, "show", f"{rev}:{ROADMAP}"], capture_output=True, text=True)
-    old = shown.stdout if shown.returncode == 0 else None
-    new = old
+    archived = archived_change_ids(repo, rev)
+    repo_name = os.path.basename(repo)
+    files: dict[str, str] = {}
     settled: list[str] = []
     problems: list[str] = []
-    if old is not None:
-        repo_name = os.path.basename(repo)
-        for cid in pending_change_ids(old, archived_change_ids(repo, rev)):
+    for path in roadmap_paths(repo, rev):
+        shown = subprocess.run(["git", "-C", repo, "show", f"{rev}:{path}"], capture_output=True, text=True)
+        if shown.returncode != 0:
+            continue
+        old = new = shown.stdout
+        for cid in pending_change_ids(old, archived):
             try:
                 handoff, run_mode, run_arg = load_handoff(repo, rev, "done", cid)
                 candidate = edit(new, run_mode, cid, run_arg, repo_name, handoff=handoff)
             except SystemExit as exc:  # the script's own refusals: report the item, settle the others
-                problems.append(f"{cid}: {exc.code}")
+                where = "" if path == ROADMAP else f" ({os.path.basename(path)})"
+                problems.append(f"{cid}{where}: {exc.code}")
                 continue
             new = candidate
             lines = new.splitlines(keepends=True)
             row = lines[find_row(lines, cid)]
             settled.append(f"{item_id(row, cid)} {row_status(row).strip().split(' ')[0]}")
-    files: dict[str, str] = {}
-    if new is not None and new != old:
-        files[ROADMAP] = new
+        if new != old:
+            files[path] = new
     if context_state is not None:
         reader = context_state.GitReader(repo, rev, dict(files))
         if reader.exists("context"):

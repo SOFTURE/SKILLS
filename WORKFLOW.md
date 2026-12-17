@@ -81,7 +81,9 @@ or languages.
                                     // on it); "branch" commits them on the session branch only, <main> changes only by the merge;
                                     // "action": no session writes roadmap.md or context/state.json; the `roadmap-sync` workflow
                                     // (`npx softure-skills roadmap-sync --push` on every push to <main>, one run at a time)
-                                    // marks each merged item done from its archived handoff and regenerates the state on <main>,
+                                    // marks each merged item done from its archived handoff (rows of the active roadmap and of
+                                    // every queued foundation/roadmaps/roadmap-<name>.md, each in its own file) and
+                                    // regenerates the state on <main>,
                                     // so parallel pull requests never conflict on those two files and no session pushes <main>
     "syncPush": "token"             // how the roadmap-sync commit reaches <main> ("action" only): "token" (default) pushes with
                                     // the workflow's GITHUB_TOKEN, for a <main> that requires no status checks; "deploy-key"
