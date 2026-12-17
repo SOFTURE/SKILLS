@@ -56,6 +56,24 @@ updated: 2026-01-01
 ## Done
 - **WK-3** `old-item`: an item released earlier; archived in `archive/2025-12-01-old-item/`
 """
+QUEUED_ROADMAP = """---
+updated: 2026-01-01
+---
+# Roadmap search-v2
+
+| ID | Change | Outcome | Prerequisites | Mode | Status |
+| --- | --- | --- | --- | --- | --- |
+| **SV-1** | `fuzzy-search` | typos still find the page | — | autonomous | ready |
+| **SV-2** | `search-ranking` | the best match comes first | SV-1 | autonomous | ready |
+
+### SV-1: Fuzzy search
+- **Change ID:** `fuzzy-search`
+- **Status:** ready
+
+### SV-2: Search ranking
+- **Change ID:** `search-ranking`
+- **Status:** ready
+"""
 SYNC_WORKFLOW = """name: roadmap-sync
 on:
   push:
@@ -243,6 +261,108 @@ class RoadmapSyncTest(unittest.TestCase):
         self.assertIn("docs(roadmap): sync after merge: WK-1 done",
                       self.git("--git-dir", self.origin, "log", "-1", "--format=%s", "main", cwd=self._tmp.name))
         self.assertRegex(roadmap, r"\| \*\*WK-2\*\* .*\| ready \|")
+
+    # ------------------------------------------------------------ queued roadmaps
+
+    def setup_queued(self, extra_queued: dict[str, str] | None = None) -> None:
+        """Main with the two active items plus a queued roadmap `search-v2` whose two items run beside them."""
+        self.setup_main()
+        self.write("context/foundation/roadmaps/roadmap-search-v2.md", QUEUED_ROADMAP)
+        for path, text in (extra_queued or {}).items():
+            self.write(path, text)
+        self.write("context/changes/fuzzy-search/change.md", change_md("fuzzy-search", "implementing"))
+        self.write("context/changes/search-ranking/change.md", change_md("search-ranking", "implementing"))
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "queue search-v2")
+        self.assertEqual(self.run_py(os.path.join(ROOT, "skills", "softure-doctor", "scripts", "context_state.py"),
+                                     "write").returncode, 0)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "state")
+        self.git("push", "-q", "origin", "main")
+
+    def test_sync_settles_a_queued_roadmap_row_in_its_own_file(self) -> None:
+        self.setup_queued()
+        self.archive_on_branch("fuzzy-search", "fuzzy-search",
+                               ["- **Status:** done_code (waiting: release)", "- **Done:** typos still find the page"])
+        self.git("merge", "-q", "--no-ff", "-m", "merge fuzzy-search", "fuzzy-search")
+        self.git("push", "-q", "origin", "main")
+        result = self.run_py(SCRIPT, "sync", "--push")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("docs(roadmap): sync after merge: SV-1 done_code", result.stdout)
+        queued = self.origin_file("context/foundation/roadmaps/roadmap-search-v2.md")
+        self.assertRegex(queued, r"\| \*\*SV-1\*\* .*\| done_code \(\d{4}-\d{2}-\d{2}; waiting: release\) \|")
+        self.assertRegex(queued, r"\| \*\*SV-2\*\* .*\| autonomous \| ready \|")
+        self.assertIn("- **SV-1** `fuzzy-search`: typos still find the page; archived in "
+                      "`archive/2026-01-01-fuzzy-search/`", queued)
+        self.assertRegex(queued, r"(?m)^- \*\*Status:\*\* done_code \(")
+        # The active roadmap is untouched: the row lives in the queued file only.
+        self.assertEqual(self.origin_file("context/foundation/roadmap.md"), ROADMAP)
+        self.git("fetch", "-q", "origin", "main")
+        reader = context_state.GitReader(self.repo, "origin/main")
+        self.assertIsNone(context_state.staleness(reader))
+        state = json.loads(self.origin_file("context/state.json"))
+        entry = next(q for q in state["queued"] if q["path"].endswith("roadmap-search-v2.md"))
+        self.assertEqual(entry["done"], 1)
+
+    def test_sync_settles_the_active_and_a_queued_roadmap_in_one_commit(self) -> None:
+        self.setup_queued()
+        self.archive_on_branch("search-titles", "search-titles", ["- **Status:** done"])
+        self.archive_on_branch("search-ranking", "search-ranking", ["- **Status:** done"])
+        self.git("merge", "-q", "--no-ff", "-m", "m1", "search-titles")
+        self.git("merge", "-q", "--no-ff", "-m", "m2", "search-ranking")
+        self.git("push", "-q", "origin", "main")
+        before = self.git("ls-remote", self.origin, "refs/heads/main").split()[0]
+        result = self.run_py(SCRIPT, "sync", "--push")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("docs(roadmap): sync after merge: WK-1 done, SV-2 done", result.stdout)
+        self.assertEqual(self.git("--git-dir", self.origin, "rev-parse", "main~1", cwd=self._tmp.name).strip(), before)
+        self.assertEqual(sorted(self.git("--git-dir", self.origin, "diff", "--name-only", "main~1", "main",
+                                         cwd=self._tmp.name).split()),
+                         ["context/foundation/roadmap.md", "context/foundation/roadmaps/roadmap-search-v2.md",
+                          "context/state.json"])
+        self.assertRegex(self.origin_file("context/foundation/roadmaps/roadmap-search-v2.md"),
+                         r"\| \*\*SV-2\*\* .*\| autonomous \| done \|")
+        again = self.run_py(SCRIPT, "sync", "--push")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("already in sync", again.stdout)
+
+    def test_sync_reports_a_queued_item_it_cannot_settle_with_its_file(self) -> None:
+        self.setup_queued()
+        self.archive_on_branch("fuzzy-search", "fuzzy-search",
+                               ["- **Status:** done_code (waiting: owner check 1.1)",
+                                "- **Owner check:** typos read well (Manual 1.1)"])
+        self.archive_on_branch("search-ranking", "search-ranking", ["- **Status:** done"])
+        self.git("merge", "-q", "--no-ff", "-m", "m1", "fuzzy-search")
+        self.git("merge", "-q", "--no-ff", "-m", "m2", "search-ranking")
+        self.git("push", "-q", "origin", "main")
+        result = self.run_py(SCRIPT, "sync", "--push")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("problem: fuzzy-search (roadmap-search-v2.md):", result.stdout)
+        queued = self.origin_file("context/foundation/roadmaps/roadmap-search-v2.md")
+        self.assertRegex(queued, r"\| \*\*SV-1\*\* .*\| autonomous \| ready \|")
+        self.assertRegex(queued, r"\| \*\*SV-2\*\* .*\| autonomous \| done \|")
+
+    def test_sync_ignores_files_in_the_queued_folder_that_are_not_roadmaps(self) -> None:
+        notes = "# Queued roadmaps\n\n| **SV-1** | `fuzzy-search` | a copy in the index | ready |\n"
+        self.setup_queued({"context/foundation/roadmaps/README.md": notes})
+        self.archive_on_branch("fuzzy-search", "fuzzy-search", ["- **Status:** done"])
+        self.git("merge", "-q", "--no-ff", "-m", "m1", "fuzzy-search")
+        self.git("push", "-q", "origin", "main")
+        result = self.run_py(SCRIPT, "sync", "--push")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.origin_file("context/foundation/roadmaps/README.md"), notes)
+
+    def test_sync_settles_a_queued_roadmap_without_an_active_one(self) -> None:
+        self.setup_queued()
+        self.git("rm", "-q", "context/foundation/roadmap.md")
+        self.git("commit", "-q", "-m", "close the active roadmap")
+        self.git("push", "-q", "origin", "main")
+        self.archive_on_branch("fuzzy-search", "fuzzy-search", ["- **Status:** done"])
+        self.git("merge", "-q", "--no-ff", "-m", "m1", "fuzzy-search")
+        self.git("push", "-q", "origin", "main")
+        result = self.run_py(SCRIPT, "sync", "--push")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("SV-1 done", result.stdout)
 
     def merge_one(self, handoff: list[str], config_extra: dict | None = None) -> str:
         """Merge only `search-titles` with `handoff`, run the sync, and return WK-1's row on origin."""
