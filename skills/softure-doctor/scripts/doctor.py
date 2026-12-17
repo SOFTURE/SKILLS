@@ -47,6 +47,9 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
   roadmap-sync-missing            `worktree.cloudState` is "action" but no workflow under .github/workflows/ runs
                                   `softure-skills roadmap-sync` on pushes to the main branch, so nothing marks
                                   merged items done
+  roadmap-sync-push               `worktree.syncPush` is not "token" or "deploy-key", or it is "deploy-key" (a main
+                                  branch that requires checks) and the sync workflow never reads the secret
+                                  ROADMAP_SYNC_DEPLOY_KEY, so its push is refused
   baseline-stale                  context/doctor-baseline.json lists a failure that is fixed (remove it), or is unreadable
   ci-doctor-trigger               a workflow under .github/workflows/ whose `context-doctor` job does not run on every
                                   push to `mainBranch` (no `push` trigger for it, a `paths`/`paths-ignore` filter, an
@@ -556,14 +559,33 @@ def synced_by_action(reader) -> bool:
 SYNC_COMMAND_RE = re.compile(r"softure-skills\s+roadmap-sync|wt-roadmap\.py\s+sync")
 
 
+SYNC_PUSH_MODES = ("token", "deploy-key")
+SYNC_DEPLOY_KEY_SECRET = "ROADMAP_SYNC_DEPLOY_KEY"
+
+
+def check_sync_push(reader, path: str, text: str) -> list[Finding]:
+    """`worktree.syncPush: "deploy-key"` (a main branch that requires checks): the sync must push with the key."""
+    push = (read_workflow(reader).get("worktree") or {}).get("syncPush", "token")
+    if push not in SYNC_PUSH_MODES:
+        return [Finding("roadmap-sync-push", "context/workflow.json",
+                        f'worktree.syncPush is "{push}"; use "token" or "deploy-key" (WORKFLOW.md §2)')]
+    if push == "deploy-key" and f"secrets.{SYNC_DEPLOY_KEY_SECRET}" not in text:
+        return [Finding("roadmap-sync-push", path,
+                        f'worktree.syncPush is "deploy-key" but the workflow never reads the secret '
+                        f"{SYNC_DEPLOY_KEY_SECRET}, so its push to the protected main branch is refused; "
+                        "replace it with the one the installer prints (WORKFLOW.md §2)")]
+    return []
+
+
 def check_roadmap_sync(reader) -> list[Finding]:
     """With cloudState "action" a workflow must run the post-merge sync, or merged items never leave the roadmap."""
     if not synced_by_action(reader):
         return []
     for name, is_dir in reader.listdir(".github/workflows"):
-        if not is_dir and re.search(r"\.ya?ml$", name) and SYNC_COMMAND_RE.search(
-                reader.read(f".github/workflows/{name}") or ""):
-            return []
+        path = f".github/workflows/{name}"
+        text = (reader.read(path) or "") if not is_dir and re.search(r"\.ya?ml$", name) else ""
+        if SYNC_COMMAND_RE.search(text):
+            return check_sync_push(reader, path, text)
     return [Finding("roadmap-sync-missing", ".github/workflows",
                     'worktree.cloudState is "action" but no workflow runs `npx softure-skills roadmap-sync --push` '
                     "on pushes to the main branch; add the one the installer prints (WORKFLOW.md §2)")]

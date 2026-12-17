@@ -69,8 +69,18 @@ the doctor fails with `roadmap-sync-missing` until one exists) runs `npx softure
 every push to the main branch, one run at a time: every row whose change is archived there but not yet `done`
 gets the `done` edit from the archived handoff, `context/state.json` is regenerated, and one commit is pushed with
 the workflow's token. Then it starts the `context-doctor` workflow on that commit. Rolling it out: set
-`"worktree": {"cloudState": "action"}` in `context/workflow.json`, add the printed workflow, and give
-Actions write access to the main branch (a protected branch needs a bypass for GitHub Actions or a token).
+`"worktree": {"cloudState": "action"}` in `context/workflow.json` and add the printed workflow. Two setups, chosen by
+`worktree.syncPush`:
+
+- `"token"` (default): a main branch that requires no status checks. The workflow pushes with its `GITHUB_TOKEN`
+  and then dispatches the `context-doctor` workflow, since a token push starts no workflow.
+- `"deploy-key"`: a main branch whose ruleset requires status checks. GitHub Actions cannot bypass a ruleset, a
+  deploy key can: the workflow pushes over SSH with a write deploy key kept in the secret `ROADMAP_SYNC_DEPLOY_KEY`,
+  and that push starts the CI workflows by itself. The installer prints the workflow and the owner's one-time
+  steps: make the key pair on their own machine (`ssh-keygen -t ed25519 -N "" -C roadmap-sync -f roadmap-sync`), add
+  `roadmap-sync.pub` under Settings → Deploy keys with write access, store the private key as the Actions secret
+  `ROADMAP_SYNC_DEPLOY_KEY`, add "Deploy keys" (Always allow) to the main branch ruleset's bypass list, and delete the
+  key files. The doctor's `roadmap-sync-push` fails while the workflow does not read the secret.
 
 **Rolling out to an existing project** (WORKFLOW §12.4). A project that adopted the package earlier
 usually fails on history. Put it right, in this order, one pass per repository:
