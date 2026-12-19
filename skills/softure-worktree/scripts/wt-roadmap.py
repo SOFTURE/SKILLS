@@ -40,7 +40,10 @@
           `origin/<main>` (`--push`; a lost race refetches and recomputes) or of HEAD (without it). Idempotent: a
           run with nothing to settle commits nothing, and a merge the workflow missed is caught by the next one.
           An item it cannot settle (no single archive folder, an `Owner check:` in autonomous mode) is reported
-          and the run exits 1 after committing the rest.
+          and the run exits 1 after committing the rest. A row is settled only when the archive really is its
+          change: the archived change.md's `roadmap_item` names the row's ID, it carries a `## Roadmap handoff`,
+          and no open folder (`context/changes/<id>/`, `context/backlog/<slug>/<id>/`) has the same change id;
+          otherwise the row stays as it is and the reused or unlinked change id is reported.
 
 Autonomous mode (`mode: "autonomous"` in context/workflow.json): the run verifies its own checks, so
 `done` refuses a handoff that still carries `Owner check:` lines or a `waiting: owner check …`
@@ -133,6 +136,7 @@ FIELD_ORDER = ("kind", "why", "what", "steps", "done", "yes", "no", "later", "re
 FIELD_RE = re.compile(r"^(?P<indent>\s+)[-*+]\s+(?P<key>title|" + "|".join(FIELD_ORDER) + r"):\s*(?P<value>.*)$",
                       re.IGNORECASE)
 FIELD_KEYS = ("owner check", "owner step", "before the next release")
+ROADMAP_ITEM_RE = re.compile(r"^roadmap_item:(.*)$", re.MULTILINE)
 ARCHIVED_RE = re.compile(r"^Archived [0-9-]+: (?P<outcome>.+?)\.?$")
 DONE_CODE_RE = re.compile(r"^done_code \((?:[0-9-]+; )?waiting: (?P<waiting>.+)\)$")
 OWNER_CHECK_RE = re.compile(r"owner[ -]check", re.IGNORECASE)
@@ -169,6 +173,14 @@ def item_id(line: str, change_id: str) -> str:
     return match.group(1) if match else change_id
 
 
+def roadmap_item_of(change_md: str) -> str | None:
+    """The `roadmap_item` of a change.md's frontmatter (None when missing or `null`)."""
+    front = re.match(r"^---\n(.*?)\n---", change_md, re.DOTALL)
+    found = ROADMAP_ITEM_RE.search(front.group(1)) if front else None
+    value = re.sub(r"(?:^|\s+)#.*$", "", found.group(1)).strip().strip("\"'") if found else ""
+    return None if value in ("", "null", "~") else value
+
+
 def read_handoff(repo: str, rev: str, change_id: str) -> dict:
     """Read the archived change folder of `change_id` at `rev` and its `## Roadmap handoff` section.
 
@@ -186,7 +198,7 @@ def read_handoff(repo: str, rev: str, change_id: str) -> dict:
     text = git(repo, "show", f"{rev}:{hits[0]}/change.md")
     handoff = {"archive": hits[0][len("context/"):] + "/", "status": "done", "waiting": None,
                "outcome": None, "owner": [], "steps": [], "release": [], "verified": None, "found": False,
-               "fields": {}}
+               "fields": {}, "roadmap_item": roadmap_item_of(text)}
     section = None
     last: tuple[str, str] | None = None  # the owner line the next field lines belong to
     field: str | None = None
@@ -897,6 +909,7 @@ ROW_CHANGE_RE = re.compile(r"^\| \*\*[A-Z]+-\d+\*\* \| `(?P<cid>[^`]+)` \|")
 QUEUED_DIR = "context/foundation/roadmaps"
 QUEUED_RE = re.compile(r"^context/foundation/roadmaps/roadmap-[^/]+\.md$")
 ARCHIVE_DIR_RE = re.compile(r"^context/archive/[0-9]{4}-[0-9]{2}-[0-9]{2}-(?P<cid>.+)$")
+OPEN_CHANGE_RE = re.compile(r"^context/(?:changes|backlog/[^/]+)/(?P<cid>[^/]+)/change\.md$")
 
 
 def cloud_state() -> str:
@@ -922,6 +935,34 @@ def pending_change_ids(roadmap: str, archived: set[str]) -> list[str]:
     return out
 
 
+def open_change_ids(repo: str, rev: str) -> set[str]:
+    """Change ids that still have an open folder at `rev`: `context/changes/<id>/` or a backlog entry
+    `context/backlog/<roadmap-slug>/<id>/`."""
+    listed = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", rev, "context/changes/",
+                             "context/backlog/"], capture_output=True, text=True)
+    return {m["cid"] for m in (OPEN_CHANGE_RE.match(name) for name in listed.stdout.splitlines()) if m}
+
+
+def sync_refusal(handoff: dict, cid: str, rid: str, open_ids: set[str]) -> str | None:
+    """Why the sync must not settle row `rid` from the archived change `cid`, or None when the archive is this row's.
+
+    A change id can be reused: an old, unrelated change archived months ago and a new backlog entry or row with the
+    same id. Settling then marks work done that never happened, so the sync settles a row only when the archived
+    change.md names this row in `roadmap_item`, carries a `## Roadmap handoff`, and no open folder has the same id.
+    """
+    archive = f"context/{handoff['archive']}"
+    if cid in open_ids:
+        return (f"`{cid}` is archived in {archive} but still open in context/changes/ or context/backlog/ "
+                f"(a reused change id); give the open change a unique id, the row stays as it is")
+    if handoff.get("roadmap_item") != rid:
+        named = f"`{handoff['roadmap_item']}`" if handoff.get("roadmap_item") else "no roadmap item"
+        return (f"{archive}change.md names {named}, not {rid} (a reused change id or a missing `roadmap_item`); "
+                f"the row stays as it is")
+    if not handoff.get("found"):
+        return f"{archive}change.md has no `## Roadmap handoff`; the row stays as it is"
+    return None
+
+
 def roadmap_paths(repo: str, rev: str) -> list[str]:
     """The roadmap files at `rev` whose rows the sync settles: the active roadmap first, then every queued
     thematic roadmap (`context/foundation/roadmaps/roadmap-<name>.md`), sorted by path. Items of a queued roadmap
@@ -935,6 +976,7 @@ def roadmap_paths(repo: str, rev: str) -> list[str]:
 def plan_sync(repo: str, rev: str) -> tuple[dict[str, str], list[str], list[str]]:
     """(files to write, `<ID> <status>` labels of the settled items, problems) for the tree at `rev`."""
     archived = archived_change_ids(repo, rev)
+    open_ids = open_change_ids(repo, rev)
     repo_name = os.path.basename(repo)
     files: dict[str, str] = {}
     settled: list[str] = []
@@ -945,11 +987,18 @@ def plan_sync(repo: str, rev: str) -> tuple[dict[str, str], list[str], list[str]
             continue
         old = new = shown.stdout
         for cid in pending_change_ids(old, archived):
+            where = "" if path == ROADMAP else f" ({os.path.basename(path)})"
             try:
+                lines = new.splitlines(keepends=True)
+                rid = item_id(lines[find_row(lines, cid)], cid)
+                handoff = read_handoff(repo, rev, cid)
+                refusal = sync_refusal(handoff, cid, rid, open_ids)
+                if refusal:
+                    problems.append(f"{cid}{where}: {refusal}")
+                    continue
                 handoff, run_mode, run_arg = load_handoff(repo, rev, "done", cid)
                 candidate = edit(new, run_mode, cid, run_arg, repo_name, handoff=handoff)
             except SystemExit as exc:  # the script's own refusals: report the item, settle the others
-                where = "" if path == ROADMAP else f" ({os.path.basename(path)})"
                 problems.append(f"{cid}{where}: {exc.code}")
                 continue
             new = candidate
