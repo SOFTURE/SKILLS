@@ -37,6 +37,9 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
                                   outside the vocabulary, an item block whose `Status` contradicts its row, or
                                   an item block without a title (a row without an item block passes)
   backlog-without-roadmap         a backlog/roadmap-<slug>/ folder without its queued (or promoted) roadmap
+  change-id-reused                a change id that is both archived (archive/<date>-<id>/) and open (changes/<id>/ or
+                                  backlog/<slug>/<id>/); the roadmap sync would settle the open item from the old
+                                  archive, so give the open change a unique id
   index-missing-file              an index row (README.md / INDEX.md table under context/) links a missing file
                                   (a markdown link, or a cell that is only a path in a file column; a mention
                                   in a description cell is not a link)
@@ -105,6 +108,7 @@ ARCHIVE_DIR = "context/archive"
 BASELINE_PATH = "context/doctor-baseline.json"
 NEVER_BASELINED = ("state-missing", "state-stale", "baseline-stale", "ci-doctor-trigger")
 BACKLOG_DIR = "context/backlog"
+ARCHIVED_FOLDER_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}-(?P<cid>.+)$")
 CLOSED_STATUSES = ("done", "done_code", "dropped", "carried")
 SHA_RE = re.compile(r"\b[0-9a-f]{7,40}\b")
 EMPTY_MERGE = {"—", "-", "–", "n/a", "none", "no merge", "not merged"}
@@ -138,6 +142,26 @@ def _archived_roadmaps(reader) -> list[str]:
     """Archived roadmap files: `<date>-roadmap*.md` in foundation/archive/ that carry a roadmap table."""
     paths = _files(reader, ARCHIVE_ROADMAPS_DIR, r"^\d{4}-\d{2}-\d{2}-roadmap.*\.md$")
     return [path for path in paths if roadmap_rows(reader.read(path) or "")]
+
+
+def check_reused_change_ids(reader) -> list[Finding]:
+    """`change-id-reused`: an open change (changes/<id>/, backlog/<slug>/<id>/) whose id an archived change uses."""
+    archived: dict[str, str] = {}
+    for name, is_dir in reader.listdir(ARCHIVE_DIR):
+        match = ARCHIVED_FOLDER_RE.match(name)
+        if is_dir and match:
+            archived.setdefault(match["cid"], f"{ARCHIVE_DIR}/{name}/")
+    open_folders = [(name, f"{CHANGES_DIR}/{name}/") for name, is_dir in reader.listdir(CHANGES_DIR) if is_dir]
+    for slug, is_dir in reader.listdir(BACKLOG_DIR):
+        if is_dir:
+            open_folders += [(name, f"{BACKLOG_DIR}/{slug}/{name}/")
+                             for name, sub in reader.listdir(f"{BACKLOG_DIR}/{slug}") if sub]
+    return [Finding("change-id-reused", folder,
+                    f"change id `{cid}` is already archived in {archived[cid]}; give this change a unique id "
+                    "(rename the folder, its `change_id` and its roadmap row), or the roadmap sync settles it "
+                    "from the old archive")
+            for cid, folder in sorted(open_folders, key=lambda pair: pair[1])
+            if cid in archived and reader.exists(f"{folder}change.md")]
 
 
 def check_main_roadmap(reader) -> list[Finding]:
@@ -734,7 +758,7 @@ def run_checks(reader, root: str | None = None, baseline: bool = True, strict_st
         return []
     findings: list[Finding] = []
     for check in (check_main_roadmap, check_archived_changes, check_archived_roadmaps,
-                  check_queued_and_backlog, check_roadmap_shape, check_indexes, check_ci,
+                  check_queued_and_backlog, check_reused_change_ids, check_roadmap_shape, check_indexes, check_ci,
                   check_put_off_entries, check_incomplete_entries, check_entries_before_items, check_roadmap_sync):
         findings += check(reader)
     findings += check_state(reader, root, strict_state)

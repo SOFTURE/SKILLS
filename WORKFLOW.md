@@ -184,7 +184,10 @@ under `context/` (the roadmap commits of `wt-roadmap.py`): skip typecheck, lint 
 check. Without it every stage costs a full suite, which is what `cloudState: "branch"` works around, at the price of
 a conflict on `roadmap.md` and `context/state.json` in every pair of parallel pull requests. `cloudState: "action"`
 removes both costs: sessions push only their own branches, and a workflow writes the roadmap state on `<main>` after
-each merge (the installer prints it; the doctor's `roadmap-sync-missing` fails without it). A `<main>` that requires
+each merge (the installer prints it; the doctor's `roadmap-sync-missing` fails without it). The workflow settles a row
+only when the archived change is that row's: its change.md names the row's ID in `roadmap_item`, carries a
+`## Roadmap handoff`, and no open folder in `changes/` or `backlog/` has the same id; otherwise the row stays as it is
+and the run reports the reused or unlinked change id (exit 1). A `<main>` that requires
 status checks refuses the workflow token's push, so such a project sets `worktree.syncPush: "deploy-key"`: the workflow
 pushes with a write deploy key and the ruleset lists "Deploy keys" as a bypass actor (the doctor's `roadmap-sync-push`
 fails while the workflow does not read the key). Stages are then not
@@ -222,7 +225,7 @@ context/
     <topic>.md          flat list of deferred findings and loose ideas (see below)
 ```
 
-`change-id` is kebab-case, ASCII, at most 40 characters, unique across `changes/` and `archive/`.
+`change-id` is kebab-case, ASCII, at most 40 characters, unique across `changes/`, `backlog/` and `archive/` (the doctor's `change-id-reused` fails on an open id that an archived change already uses).
 
 **No binaries under `context/`.** Screenshots, frame grabs and recordings go to the evidence store and
 are linked, never committed; owner material stays in the project files and is referenced by path (§11).
@@ -1062,6 +1065,7 @@ its own `change.md` without touching `state.json`, and stays green.
 | `queued-roadmap-done` | a queued roadmap whose rows are all done, never archived |
 | `roadmap-item-shape` | a live roadmap (`roadmap.md`, `roadmaps/roadmap-*.md`) that apps reading it cannot parse (§5): item blocks but no at-a-glance row, an item block whose ID has no row, a row status outside the vocabulary, an item block whose `Status` contradicts its row, or an item block without a title; a row without an item block passes |
 | `backlog-without-roadmap` | `backlog/roadmap-<slug>/` without `roadmaps/roadmap-<slug>.md` (or the promoted main roadmap) |
+| `change-id-reused` | an open change (`changes/<id>/` or `backlog/<slug>/<id>/`) whose id an archived change (`archive/<date>-<id>/`) already uses; the roadmap sync would settle it from the old archive |
 | `index-missing-file` | a table row of a `README.md` or `INDEX.md` under `context/` that links a missing file: a markdown link, or a cell that is only a path in a file column (`File`, `Path`, `Document`, `Link`); a path mentioned in a description cell is not a link |
 | `state-missing` | `context/state.json` is gone although git history holds it |
 | `state-stale` | `context/state.json` does not match the markdown |

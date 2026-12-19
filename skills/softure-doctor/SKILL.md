@@ -76,6 +76,7 @@ Each problem is one line `FAIL <code> <path>: <what>`. Fix the file it names, ne
 | `queued-roadmap-done` | archive the finished queued roadmap to `foundation/archive/` |
 | `roadmap-item-shape` | a live roadmap (`roadmap.md` or a queued one) apps cannot read: give every `### <ID>: <title>` block its at-a-glance row, keep row statuses in the vocabulary (§5), give each block a title. A block `Status` that contradicts its row is mechanical (`--fix` copies the row's status) |
 | `backlog-without-roadmap` | move live entries to a queued roadmap, then remove the folder |
+| `change-id-reused` | give the open change a unique id: rename its folder, its `change_id` and its roadmap row |
 | `index-missing-file` | a real link (a markdown link, or a cell that is only a path in a file column) points at a missing file: fix or drop the row; a path mentioned in a description cell never fails |
 | `state-missing` / `state-stale` | `context_state.py write`, commit `context/state.json` |
 | `baseline-stale` | a baselined failure is fixed: `doctor.py --baseline` rewrites the file without it (commit it) |

@@ -86,8 +86,15 @@ jobs:
 """
 
 
-def change_md(change_id: str, status: str, handoff: list[str] | None = None) -> str:
-    text = f"---\nchange_id: {change_id}\ncreated: 2026-01-01\nstatus: {status}\n---\n# {change_id}\n\n## Notes\n"
+ITEMS = {"search-titles": "WK-1", "export-pages": "WK-2", "old-item": "WK-3", "fuzzy-search": "SV-1",
+         "search-ranking": "SV-2"}
+
+
+def change_md(change_id: str, status: str, handoff: list[str] | None = None, item: str | None = "") -> str:
+    """A change.md; `item` overrides the `roadmap_item` (default: the row ID in ITEMS, None writes `null`)."""
+    item = ITEMS.get(change_id) if item == "" else item
+    text = (f"---\nchange_id: {change_id}\ncreated: 2026-01-01\nstatus: {status}\n"
+            f"roadmap_item: {item or 'null'}\n---\n# {change_id}\n\n## Notes\n")
     if handoff is not None:
         text += f"Archived 2026-01-02: {change_id} delivered.\n\n## Roadmap handoff\n" + "".join(
             f"{line}\n" for line in handoff)
@@ -260,6 +267,66 @@ class RoadmapSyncTest(unittest.TestCase):
         roadmap = self.origin_file("context/foundation/roadmap.md")
         self.assertIn("docs(roadmap): sync after merge: WK-1 done",
                       self.git("--git-dir", self.origin, "log", "-1", "--format=%s", "main", cwd=self._tmp.name))
+        self.assertRegex(roadmap, r"\| \*\*WK-2\*\* .*\| ready \|")
+
+    # ------------------------------------------------------------ reused change ids (#130)
+
+    def add_reused(self, archived: str, open_entry: bool = True) -> subprocess.CompletedProcess:
+        """A blocked row WK-4 `reused-id` whose change id an old, unrelated archive folder already uses; run the sync."""
+        self.setup_main()
+        roadmap = ROADMAP.replace(
+            "| **WK-3** |", "| **WK-4** | `reused-id` | a later idea | — | autonomous | blocked |\n| **WK-3** |").replace(
+            "### WK-3: Old item", "### WK-4: Later idea\n- **Change ID:** `reused-id`\n- **Status:** blocked\n\n"
+                                 "### WK-3: Old item")
+        self.write("context/foundation/roadmap.md", roadmap)
+        self.write("context/archive/2025-09-24-reused-id/change.md", archived)
+        if open_entry:
+            self.write("context/backlog/roadmap-later/reused-id/change.md", change_md("reused-id", "backlog", item="WK-4"))
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "reused id")
+        self.git("push", "-q", "origin", "main")
+        return self.run_py(SCRIPT, "sync", "--push")
+
+    def assert_untouched(self, result: subprocess.CompletedProcess, reason: str) -> None:
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("problem: reused-id:", result.stdout)
+        self.assertIn(reason, result.stdout)
+        roadmap = self.origin_file("context/foundation/roadmap.md")
+        self.assertRegex(roadmap, r"\| \*\*WK-4\*\* .*\| blocked \|")
+        self.assertNotIn("**WK-4** `reused-id`", roadmap)
+        state = json.loads(self.origin_file("context/state.json"))
+        self.assertFalse(any("reused-id" in json.dumps(entry) for entry in state.get("owner_queue", [])))
+
+    def test_sync_leaves_a_row_whose_change_id_is_still_open_in_the_backlog(self) -> None:
+        old = change_md("reused-id", "archived", ["- **Status:** done", "- **Done:** an old thing"], item="WK-4")
+        self.assert_untouched(self.add_reused(old), "still open in context/changes/ or context/backlog/")
+
+    def test_sync_leaves_a_row_whose_archive_names_another_item(self) -> None:
+        old = change_md("reused-id", "archived", ["- **Status:** done"], item="OL-7")
+        self.assert_untouched(self.add_reused(old, open_entry=False), "names `OL-7`, not WK-4")
+
+    def test_sync_leaves_a_row_whose_archive_names_no_item(self) -> None:
+        old = change_md("reused-id", "archived", ["- **Status:** done"], item=None)
+        self.assert_untouched(self.add_reused(old, open_entry=False), "names no roadmap item, not WK-4")
+
+    def test_sync_leaves_a_row_whose_archive_has_no_handoff(self) -> None:
+        old = change_md("reused-id", "archived", None, item="WK-4")
+        self.assert_untouched(self.add_reused(old, open_entry=False), "has no `## Roadmap handoff`")
+
+    def test_sync_settles_the_other_rows_next_to_a_reused_id(self) -> None:
+        self.setup_main()
+        self.archive_on_branch("search-titles", "search-titles", ["- **Status:** done"])
+        self.git("merge", "-q", "--no-ff", "-m", "m1", "search-titles")
+        self.write("context/archive/2025-09-24-export-pages/change.md",
+                   change_md("export-pages", "archived", ["- **Status:** done"], item=None))
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "old archive with the same id")
+        self.git("push", "-q", "origin", "main")
+        result = self.run_py(SCRIPT, "sync", "--push")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("problem: export-pages:", result.stdout)
+        roadmap = self.origin_file("context/foundation/roadmap.md")
+        self.assertRegex(roadmap, r"\| \*\*WK-1\*\* .*\| done \|")
         self.assertRegex(roadmap, r"\| \*\*WK-2\*\* .*\| ready \|")
 
     # ------------------------------------------------------------ queued roadmaps
