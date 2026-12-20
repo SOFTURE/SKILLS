@@ -509,6 +509,27 @@ A re-run commits nothing; `--dry-run` prints the diff. The package-update routin
 releases (routines/package-updates.md). `portfolio` flags a project whose forge release is not older than its rows still
 waiting for a release (§12.3), the sign that this step was skipped.
 
+### 5.3 Carried rows
+
+A row whose work moved to another item ends `carried (to <roadmap> <new ID>, #N)`, the roadmap relative to
+`context/foundation/` (`roadmap.md`, `roadmaps/roadmap-later.md`): a `later` answer (§8.6), an item raised from the
+later roadmap into the active one, a close that moves an open row on (§5.2). Its work counts once, at the target:
+
+- **Not open.** `state.json` leaves carried rows out of `total` and `items` (active and queued roadmaps alike), so a
+  reader counting open work counts the target alone.
+- **Settled with the target.** Once the target is `done`, the carried row becomes `done (in <roadmap> <ID>, #N)`;
+  once the target is dropped (declined), `dropped (target <roadmap> <ID> dropped, #N)`; its item block follows. A
+  target that is `done_code` still waits (its release settles it to `done`, and the carried row with it). The
+  target is looked up in the roadmap the row names, then in the archived roadmaps (a closed roadmap moved there),
+  and a target that was carried on again is followed to the item that holds the work. `wt-roadmap.py done`,
+  `released` and `sync` (`roadmap-sync`) settle these rows of the live roadmaps in the same commit;
+  `doctor --fix --write` settles the ones already left behind (an upgrade, a hand edit).
+- **Guarded.** The doctor fails `carried-target-settled` on a carried row whose target is done, dropped or in no
+  roadmap at all, naming the row and the target. A carried row whose target still waits stays as it is.
+
+A carried row without a target ID (`carried (to roadmaps/roadmap-payments.md)`, older archives) names no item;
+nothing settles or checks it.
+
 ## 6. `plan.md`
 
 ```markdown
@@ -1063,6 +1084,7 @@ its own `change.md` without touching `state.json`, and stays green.
 | `archived-roadmap-summary` | an archived roadmap whose `## Summary` item table (the table with a merge column; other tables there are ignored) holds a placeholder in the merge column; a SHA, a release tag, `carried`, `dropped` and `— <reason>` pass |
 | `archived-roadmap-open-checks` | an archived roadmap with an unticked `## Owner decisions and checks` entry, or an unticked `## Before the next release` step once its release is recorded or a later roadmap was closed |
 | `queued-roadmap-done` | a queued roadmap whose rows are all done, never archived |
+| `carried-target-settled` | a carried row of a live roadmap (`carried (to <roadmap> <ID>, #N)`) whose target item is done, dropped, or in no roadmap at all (§5.3) |
 | `roadmap-item-shape` | a live roadmap (`roadmap.md`, `roadmaps/roadmap-*.md`) that apps reading it cannot parse (§5): item blocks but no at-a-glance row, an item block whose ID has no row, a row status outside the vocabulary, an item block whose `Status` contradicts its row, or an item block without a title; a row without an item block passes |
 | `backlog-without-roadmap` | `backlog/roadmap-<slug>/` without `roadmaps/roadmap-<slug>.md` (or the promoted main roadmap) |
 | `change-id-reused` | an open change (`changes/<id>/` or `backlog/<slug>/<id>/`) whose id an archived change (`archive/<date>-<id>/`) already uses; the roadmap sync would settle it from the old archive |
@@ -1102,6 +1124,7 @@ left after them; `--fix --write` applies them, only under `context/`, and a seco
   marker (`→ roadmap-<slug>`, `carried to <roadmap>`) naming a roadmap that exists (queued, archived or the live one)
   is ticked `- [x] <text> — carried to <path>` (a row becomes `carried (to <path>)`); the sweep shows such an entry
   with that roadmap as its evidence. A marker whose roadmap does not exist stays a failure;
+- a carried row of a live roadmap whose target item is done or dropped takes the target's outcome (§5.3);
 - an item block of a live roadmap whose `- **Status:**` contradicts its at-a-glance row takes the row's status cell.
 
 A row whose move or deletion the history does not show, and a live index, are left alone and named. A shallow clone

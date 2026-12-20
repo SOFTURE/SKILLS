@@ -25,10 +25,10 @@
         "version": { "type": ["string", "null"] },
         "path": { "type": "string" },
         "done": { "type": "integer", "description": "rows done or done_code" },
-        "total": { "type": "integer" },
+        "total": { "type": "integer", "description": "rows without the carried ones (their work counts once, at the target)" },
         "items": {
           "type": "array",
-          "description": "rows not done yet",
+          "description": "rows not done yet; carried rows are left out",
           "items": {
             "type": "object",
             "required": ["id", "change_id", "outcome", "status", "stage", "since", "detail", "prerequisites", "mode"],
@@ -60,10 +60,11 @@
           "status": { "type": ["string", "null"] },
           "path": { "type": "string" },
           "start_condition": { "type": ["string", "null"] },
-          "done": { "type": "integer" },
-          "total": { "type": "integer" },
+          "done": { "type": "integer", "description": "rows done or done_code" },
+          "total": { "type": "integer", "description": "rows without the carried ones (their work counts once, at the target)" },
           "items": {
             "type": "array",
+            "description": "every row but the carried ones",
             "items": {
               "type": "object",
               "required": ["id", "change_id", "outcome", "status"],

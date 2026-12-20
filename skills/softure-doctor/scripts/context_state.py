@@ -695,6 +695,145 @@ def pending_release_roadmaps(reader) -> list[str]:
     return paths[last + 1:]
 
 
+# ---------------------------------------------------------------- carried rows (WORKFLOW §5.3)
+
+# The detail of a carried row that names its target: `carried (to roadmap.md XX-1, #123)`,
+# `carried (to roadmaps/roadmap-later.md LT-1, #12)`. A carried row without a target ID (`carried (to <path>)`,
+# older archives) names no item, so nothing settles or checks it.
+CARRIED_TARGET_RE = re.compile(r"^to\s+`?(?P<path>(?:[\w.-]+/)*roadmap[\w.-]*\.md)`?\s+\**(?P<id>[A-Z]+-\d+)\**"
+                               r"(?P<rest>(?:\s*,.*)?)$")
+ITEM_HEADING_RE = re.compile(r"^###\s+\*{0,2}(?P<id>[A-Z]+-\d+)\*{0,2}\s*:")
+BLOCK_STATUS_LINE_RE = re.compile(r"^- \*\*Status:\*\*\s*(?P<status>.+)$")
+FOUNDATION_PREFIX = "context/foundation/"
+CARRY_HOPS = 5
+
+
+def live_roadmap_files(reader) -> list[str]:
+    """The live roadmaps: `roadmap.md` (when it is no idle placeholder), then the queued ones, sorted by path."""
+    paths = []
+    text = reader.read(ROADMAP_PATH)
+    if text is not None and not is_idle_placeholder(text):
+        paths.append(ROADMAP_PATH)
+    return paths + sorted(_roadmap_files(reader, QUEUED_DIR, r"^roadmap-.+\.md$"))
+
+
+def carried_target(detail: str | None) -> dict | None:
+    """`{"path": <context/foundation/...>, "id": <target ID>, "refs": <what follows, e.g. "#123">}` of a carried row's
+    detail, or None when it names no target item."""
+    match = CARRIED_TARGET_RE.match((detail or "").strip())
+    if not match:
+        return None
+    path = match["path"]
+    path = path if path.startswith(FOUNDATION_PREFIX) else FOUNDATION_PREFIX + path.lstrip("./")
+    return {"path": path, "id": match["id"], "refs": match["rest"].strip().lstrip(",").strip()}
+
+
+def _find_item(reader, path: str, rid: str) -> tuple[str, dict] | None:
+    """The roadmap file and row of item `rid`: the file the carry names first; when that roadmap was archived (or
+    the item is not there), the archived roadmaps, newest first."""
+    for candidate in [path, *reversed(archived_roadmap_files(reader))]:
+        for row in roadmap_rows(reader.read(candidate) or ""):
+            if row["id"] == rid:
+                return candidate, row
+    return None
+
+
+def carried_rows(reader) -> list[dict]:
+    """Every carried row of a live roadmap that names its target item, with where that target stands.
+
+    `verdict` is `done` (the target is done), `dropped` (the target was dropped or declined), `missing` (no roadmap,
+    live or archived, has the target ID) or `open` (the target still waits; `done_code` counts as open until the
+    release settles it). A target that was itself carried on is followed to the item that finally holds the work.
+    """
+    found = []
+    for path in live_roadmap_files(reader):
+        for row in roadmap_rows(reader.read(path) or ""):
+            if row["status"] != "carried":
+                continue
+            target = carried_target(row["detail"])
+            if not target:
+                continue
+            where, item, refs = target["path"], target["id"], target["refs"]
+            hit = _find_item(reader, where, item)
+            for _ in range(CARRY_HOPS):
+                if not hit or hit[1]["status"] != "carried":
+                    break
+                onward = carried_target(hit[1]["detail"])
+                if not onward:
+                    break
+                where, item = onward["path"], onward["id"]
+                refs = refs or onward["refs"]
+                hit = _find_item(reader, where, item)
+            if hit is None:
+                verdict, status = "missing", None
+            else:
+                where, status = hit[0], hit[1]["status"]
+                verdict = status if status in ("done", "dropped") else "open"
+            found.append({"path": path, "id": row["id"], "target_path": where, "target_id": item,
+                          "target_status": status, "refs": refs, "verdict": verdict})
+    return found
+
+
+def settled_carried_status(entry: dict) -> str | None:
+    """The status a carried row takes once its target settled, or None while the target is open or missing."""
+    where = entry["target_path"]
+    where = where[len(FOUNDATION_PREFIX):] if where.startswith(FOUNDATION_PREFIX) else where
+    refs = f", {entry['refs']}" if entry["refs"] else ""
+    if entry["verdict"] == "done":
+        return f"done (in {where} {entry['target_id']}{refs})"
+    if entry["verdict"] == "dropped":
+        return f"dropped (target {where} {entry['target_id']} dropped{refs})"
+    return None
+
+
+def settle_carried_text(text: str, statuses: dict[str, str]) -> str:
+    """`text` with the rows (and item blocks) of `statuses` (ID -> new status) rewritten; every other line kept."""
+    lines = text.split("\n")
+    current = None
+    for index, line in enumerate(lines):
+        row = ROW_RE.match(line)
+        if row and row["id"] in statuses:
+            head = line.rstrip()
+            body = head[:-1] if head.endswith("|") else head
+            cut = body.rfind("|")
+            lines[index] = f"{body[:cut + 1]} {statuses[row['id']]} |" + line[len(head):]
+            continue
+        heading = ITEM_HEADING_RE.match(line)
+        if heading:
+            current = heading["id"]
+            continue
+        if line.startswith("#"):
+            current = None
+            continue
+        block = BLOCK_STATUS_LINE_RE.match(line)
+        if block and current in statuses and parse_status(block["status"])["status"] == "carried":
+            lines[index] = f"- **Status:** {statuses[current]}"
+            current = None
+    return "\n".join(lines)
+
+
+def settle_carried(reader) -> tuple[dict[str, str], list[dict]]:
+    """(files to write, the settled rows as `{"path", "id", "status"}`) that settle every carried row whose target is done or dropped.
+
+    Rows whose target still waits (or cannot be found) stay as they are; the doctor names the missing ones
+    (`carried-target-settled`). Idempotent: a settled row is no longer carried.
+    """
+    by_path: dict[str, dict[str, str]] = {}
+    settled = []
+    for entry in carried_rows(reader):
+        status = settled_carried_status(entry)
+        if status:
+            by_path.setdefault(entry["path"], {})[entry["id"]] = status
+            settled.append({"path": entry["path"], "id": entry["id"], "status": status})
+    files = {}
+    for path, statuses in by_path.items():
+        text = reader.read(path) or ""
+        new = settle_carried_text(text, statuses)
+        if new != text:
+            files[path] = new
+    return files, settled
+
+
 def _handoff_entries(path: str, text: str, item: str | None, since: str) -> list[dict]:
     """Owner steps and checks an open change records in its `## Roadmap handoff` (WORKFLOW §4)."""
     entries = []
@@ -717,7 +856,14 @@ def _date_in(text: str) -> str | None:
 
 
 def _summary(rows: list[dict]) -> tuple[int, int]:
-    return sum(1 for row in rows if row["status"] in DONE_STATUSES), len(rows)
+    """(done, total) of a roadmap's rows. A carried row is not counted: its work counts once, at its target."""
+    counted = _counted(rows)
+    return sum(1 for row in counted if row["status"] in DONE_STATUSES), len(counted)
+
+
+def _counted(rows: list[dict]) -> list[dict]:
+    """The rows that hold their own work: every row but the carried ones (their work moved to the target item)."""
+    return [row for row in rows if row["status"] != "carried"]
 
 
 def _roadmap_files(reader, directory: str, pattern: str) -> list[str]:
@@ -800,7 +946,7 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
             "total": total,
             "items": [{key: row[key] for key in ("id", "change_id", "outcome", "status", "stage", "since",
                                                   "detail", "prerequisites", "mode")}
-                      for row in rows if row["status"] not in DONE_STATUSES],
+                      for row in _counted(rows) if row["status"] not in DONE_STATUSES],
         }
         owner_queue += _owner_entries(ROADMAP_PATH, roadmap_text, rows, meta.get("updated") or today)
     elif roadmap_text is not None:
@@ -825,7 +971,7 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
             "start_condition": condition,
             "done": done,
             "total": total,
-            "items": [{key: row[key] for key in ("id", "change_id", "outcome", "status")} for row in rows],
+            "items": [{key: row[key] for key in ("id", "change_id", "outcome", "status")} for row in _counted(rows)],
         })
         # A queued roadmap waits for the owner's word by definition: it is listed in `queued`, never in owner_queue
         # (WORKFLOW §12.1). Only its own owner entries block work.

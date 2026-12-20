@@ -22,6 +22,8 @@
           handoff's status; `done_code --waiting "…"` forces `done_code` with that text. Lines
           already present are not added twice, so a re-run is safe. `Owner step:` lines (what only the
           owner can do, with the reason) go to `## Owner decisions and checks` as tracked items.
+          A `done` also settles, in the same commit, every carried row of a live roadmap whose target item is now
+          done or dropped (`carried (to roadmap.md XX-1, #N)` -> `done (in roadmap.md XX-1, #N)`, WORKFLOW §5.3).
 
 `released` — run by the session that saw a release through, right after the deploy's checks pass (never by
           the package-update routine): every `done_code (…; waiting: release)` row whose change the tag carries
@@ -43,7 +45,9 @@
           and the run exits 1 after committing the rest. A row is settled only when the archive really is its
           change: the archived change.md's `roadmap_item` names the row's ID, it carries a `## Roadmap handoff`,
           and no open folder (`context/changes/<id>/`, `context/backlog/<slug>/<id>/`) has the same change id;
-          otherwise the row stays as it is and the reused or unlinked change id is reported.
+          otherwise the row stays as it is and the reused or unlinked change id is reported. Carried rows whose
+          target item is done or dropped are settled in the same commit (WORKFLOW §5.3), and so are they by
+          `released`.
 
 Autonomous mode (`mode: "autonomous"` in context/workflow.json): the run verifies its own checks, so
 `done` refuses a handoff that still carries `Owner check:` lines or a `waiting: owner check …`
@@ -386,6 +390,25 @@ def render_state(reader) -> str | None:
     return context_state.render_state(reader)
 
 
+def settle_carried(reader) -> tuple[dict[str, str], list[str]]:
+    """The live roadmaps whose carried rows settle in this commit (WORKFLOW §5.3): a row carried to an item that is
+    now done (or dropped) takes that outcome. ({path: new text}, ["<ID> <status>"]); nothing without softure-doctor."""
+    if context_state is None:
+        return {}, []
+    files, rows = context_state.settle_carried(reader)
+    return files, [f"{row['id']} {row['status'].split(' ', 1)[0]} (carried)" for row in rows]
+
+
+def carried_edits(reader, mode: str) -> dict[str, str]:
+    """What `done` settles besides the row itself: the carried rows whose target is now done (WORKFLOW §5.3)."""
+    if mode != "done":
+        return {}
+    files, labels = settle_carried(reader)
+    for label in labels:
+        print(f"settles {label}")
+    return files
+
+
 def print_state_diff(old: str | None, new: str | None, label: str) -> None:
     if new is not None and old != new:
         sys.stdout.writelines(difflib.unified_diff((old or "").splitlines(True), new.splitlines(True),
@@ -565,13 +588,15 @@ def run_cloud(mode: str, change_id: str, arg: str | None, branch: str | None, dr
         handoff, run_mode, run_arg = load_handoff(repo, base, mode, change_id, arg, verified)
         new = edit(old, run_mode, change_id, run_arg, repo_name, cloud_branch=branch if mode == "open" else None,
                    handoff=handoff)
-        state = render_state(context_state.GitReader(repo, base, {ROADMAP: new})) if context_state else None
+        extra = carried_edits(context_state.GitReader(repo, base, {ROADMAP: new}), mode) if context_state else {}
+        state = render_state(context_state.GitReader(repo, base, {ROADMAP: new, **extra})) if context_state else None
         if dry:
             sys.stdout.writelines(difflib.unified_diff(old.splitlines(True), new.splitlines(True), f"origin/{main}", "commit"))
+            print_release_plan(repo, base, extra, [])
             print_state_diff(context_state.GitReader(repo, base).read(STATE) if context_state else None, state,
                              f"origin/{main}")
             return
-        if unchanged(old, new, f"origin/{main}"):
+        if not extra and unchanged(old, new, f"origin/{main}"):
             return
         msg = commit_message(old, run_mode, change_id, run_arg, f"cloud session, branch {branch}", new)
         session = os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID", "")
@@ -585,6 +610,7 @@ def run_cloud(mode: str, change_id: str, arg: str | None, branch: str | None, dr
             git(repo, "read-tree", base, env=index_env)
             blob = git(repo, "hash-object", "-w", blob_path, env=index_env).strip()
             git(repo, "update-index", "--cacheinfo", f"100644,{blob},{ROADMAP}", env=index_env)
+            stage_files(repo, extra, index_env)
             if state is not None:
                 state_path = os.path.join(tmpdir, "state.json")
                 with open(state_path, "w", encoding="utf-8") as fh:
@@ -621,16 +647,24 @@ def run_cloud_branch(mode: str, change_id: str, arg: str | None, branch: str | N
     handoff, mode, arg = load_handoff(repo, "HEAD", mode, change_id, arg, verified)
     new = edit(old, mode, change_id, arg, repo_name, cloud_branch=branch if mode == "open" else None,
                handoff=handoff)
-    state = render_state(context_state.FsReader(repo, {ROADMAP: new})) if context_state else None
+    extra = carried_edits(context_state.FsReader(repo, {ROADMAP: new}), mode) if context_state else {}
+    state = render_state(context_state.FsReader(repo, {ROADMAP: new, **extra})) if context_state else None
     if dry:
         sys.stdout.writelines(difflib.unified_diff(old.splitlines(True), new.splitlines(True), current, "commit"))
+        for path, text in extra.items():
+            before = context_state.FsReader(repo).read(path) or ""
+            sys.stdout.writelines(difflib.unified_diff(before.splitlines(True), text.splitlines(True),
+                                                       f"{current}:{path}", f"commit:{path}"))
         print_state_diff(context_state.FsReader(repo).read(STATE) if context_state else None, state, current)
         return
-    if unchanged(old, new, current):
+    if not extra and unchanged(old, new, current):
         return
     with open(work_path, "w", encoding="utf-8") as fh:
         fh.write(new)
-    paths = [ROADMAP]
+    paths = [ROADMAP, *extra]
+    for path, text in extra.items():
+        with open(os.path.join(repo, path), "w", encoding="utf-8") as fh:
+            fh.write(text)
     if state is not None:
         with open(os.path.join(repo, STATE), "w", encoding="utf-8") as fh:
             fh.write(state)
@@ -669,8 +703,11 @@ def run_local(mode: str, change_id: str, arg: str | None, dry: bool, verified: s
         new_head = edit(head_text, mode, change_id, arg, repo_name, handoff=handoff)
         sys.stdout.writelines(difflib.unified_diff(head_text.splitlines(True), new_head.splitlines(True), "HEAD", "commit"))
         if context_state:
+            extra = carried_edits(context_state.GitReader(main_wt, "HEAD", {ROADMAP: new_head}), mode)
+            print_release_plan(main_wt, "HEAD", extra, [])
             print_state_diff(context_state.GitReader(main_wt, "HEAD").read(STATE),
-                             render_state(context_state.GitReader(main_wt, "HEAD", {ROADMAP: new_head})), "HEAD")
+                             render_state(context_state.GitReader(main_wt, "HEAD", {ROADMAP: new_head, **extra})),
+                             "HEAD")
         return
 
     # Several sessions commit stages on the main branch at once. Every attempt re-reads HEAD,
@@ -689,7 +726,9 @@ def run_local(mode: str, change_id: str, arg: str | None, dry: bool, verified: s
         head_text = git(main_wt, "show", f"{head_sha}:{ROADMAP}")
         handoff, run_mode, run_arg = load_handoff(main_wt, head_sha, mode, change_id, arg, verified)
         new_head = edit(head_text, run_mode, change_id, run_arg, repo_name, handoff=handoff)
-        if unchanged(head_text, new_head, main):
+        extra = carried_edits(context_state.GitReader(main_wt, head_sha, {ROADMAP: new_head}), mode) \
+            if context_state else {}
+        if not extra and unchanged(head_text, new_head, main):
             return
         msg = commit_message(head_text, run_mode, change_id, run_arg, "separate worktree", new_head)
         with open(work_path, encoding="utf-8") as fh:
@@ -697,12 +736,15 @@ def run_local(mode: str, change_id: str, arg: str | None, dry: bool, verified: s
         new_work = new_head if work_text == head_text else edit(work_text, run_mode, change_id, run_arg, repo_name,
                                                                 handoff=handoff)
 
-        state = render_state(context_state.GitReader(main_wt, head_sha, {ROADMAP: new_head})) if context_state else None
+        state = render_state(context_state.GitReader(main_wt, head_sha, {ROADMAP: new_head, **extra})) \
+            if context_state else None
         blob = hash_text(main_wt, new_head)
         state_blob = hash_text(main_wt, state) if state is not None else None
+        expected = {path: git(main_wt, "show", f"{head_sha}:{path}") for path in extra}
 
         try:
             git(main_wt, "update-index", "--cacheinfo", f"100644,{blob},{ROADMAP}")
+            stage_files(main_wt, extra)
             if state_blob:
                 git(main_wt, "update-index", "--add", "--cacheinfo", f"100644,{state_blob},{STATE}")
             if git(main_wt, "rev-parse", "HEAD").strip() != head_sha:
@@ -710,7 +752,7 @@ def run_local(mode: str, change_id: str, arg: str | None, dry: bool, verified: s
             git(main_wt, "commit", "-q", "-m", msg)
             break
         except subprocess.CalledProcessError as exc:
-            subprocess.run(["git", "-C", main_wt, "reset", "-q", "--", ROADMAP])
+            subprocess.run(["git", "-C", main_wt, "reset", "-q", "--", ROADMAP, *extra], capture_output=True)
             if state_blob:
                 subprocess.run(["git", "-C", main_wt, "reset", "-q", "--", STATE], capture_output=True)
             if attempt < 7:
@@ -719,6 +761,7 @@ def run_local(mode: str, change_id: str, arg: str | None, dry: bool, verified: s
             sys.exit(f"commit failed (index restored): {exc.stderr}")
     with open(work_path, "w", encoding="utf-8") as fh:
         fh.write(new_work)
+    write_files(main_wt, extra, expected)
     if state is not None:
         with open(os.path.join(main_wt, STATE), "w", encoding="utf-8") as fh:
             fh.write(state)
@@ -789,6 +832,10 @@ def plan_release(repo: str, rev: str, tag: str, cloud: bool) -> tuple[dict, list
     today = dt.date.today().isoformat()
     changes, report = wt_release.settle(read, listdir, exists, carried, tag, tag_date, today,
                                         merge_shas(repo, rev, carried_changes(repo, rev)))
+    if reader and changes:
+        extra, labels = settle_carried(context_state.GitReader(repo, rev, changes))
+        changes = {**changes, **extra}
+        report += [f"settled {label}" for label in labels]
     state = render_state(context_state.GitReader(repo, rev, changes)) if changes and reader else None
     closed = wt_release.ROADMAP in changes and changes[wt_release.ROADMAP] is None
     slug = wt_release.frontmatter_value(read(wt_release.ROADMAP) or "", "roadmap") or "roadmap"
@@ -1008,6 +1055,9 @@ def plan_sync(repo: str, rev: str) -> tuple[dict[str, str], list[str], list[str]
         if new != old:
             files[path] = new
     if context_state is not None:
+        carried, labels = settle_carried(context_state.GitReader(repo, rev, dict(files)))
+        files.update(carried)
+        settled += labels
         reader = context_state.GitReader(repo, rev, dict(files))
         if reader.exists("context"):
             state = context_state.render_state(reader)

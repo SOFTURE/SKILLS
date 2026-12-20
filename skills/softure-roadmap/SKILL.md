@@ -84,6 +84,9 @@ Read the PRD in full, not in excerpts.
   An archived roadmap with an open check is the doctor's `archived-roadmap-open-checks` and never an
   owner-queue entry, so nothing that waits for the owner may stay behind in it. Open
   `## Before the next release` steps stay: they wait for the release the close comes before.
+  A row whose work moves to another item under a new ID ends `carried (to <roadmap> <new ID>, #N)`, the roadmap
+  relative to `context/foundation/`: it is not open work, and `wt-roadmap.py` (`done`, `released`, `sync`) settles
+  it to `done (in <roadmap> <ID>, #N)` once the target is done (WORKFLOW §5.3).
   Then write `## Summary` (`| ID | Item | What changed | Merge |`, the merge SHA from
   `git log --merges --grep "<change-id>"` on `<main>`, plus the integration line), move the file to
   `foundation/archive/<YYYY-MM-DD>-roadmap.md`, clean up the promoted roadmap's backlog folder and
