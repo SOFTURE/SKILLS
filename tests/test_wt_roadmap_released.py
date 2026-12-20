@@ -192,6 +192,25 @@ class ReleasedTest(unittest.TestCase):
         self.assertIsNone(context_state.staleness(reader))
         self.assertEqual([f.code for f in doctor.run_checks(reader, None) if f.severity == "fail"], [])
 
+    def test_released_settles_a_legacy_carried_row(self) -> None:
+        """#134: a hand-written `carried -> WK-8` row settles with the release like the standard form."""
+        self.finished_roadmap()
+        self.write("context/foundation/roadmaps/roadmap-later.md",
+                   "---\nproject: \"Shop\"\nroadmap: later\nversion: 1\nstatus: waiting\nbacklog: null\n"
+                   "trigger: \"the owner picks an item up\"\n---\n\n# Roadmap later\n\n## At a glance\n\n"
+                   "| ID | Change | Outcome | Depends on | Mode | Status |\n| --- | --- | --- | --- | --- | --- |\n"
+                   "| **LA-1** | `titles-later` | titles found | — | autonomous | carried -> WK-8 |\n"
+                   "| **LA-2** | `other-later` | other | — | autonomous | proposed |\n")
+        self.commit("WK-8 merged")
+        self.git("tag", "-a", "v1.2.0", "-m", "v1.2.0")
+        result = self.run_script("released", "v1.2.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("settled LA-1 done (carried)", result.stdout)
+        later = self.show("context/foundation/roadmaps/roadmap-later.md")
+        self.assertRegex(later, r"\| done \(in archive/\d{4}-\d{2}-\d{2}-roadmap\.md WK-8\) \|")
+        reader = context_state.GitReader(self.repo, "HEAD")
+        self.assertEqual([f.code for f in doctor.run_checks(reader, None) if f.severity == "fail"], [])
+
     def queue_later_roadmap(self, link: str = "frontmatter") -> None:
         """A queued roadmap `later` whose only item already has its open change in `context/changes/`."""
         self.write("context/foundation/roadmaps/roadmap-later.md",

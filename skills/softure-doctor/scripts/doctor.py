@@ -34,7 +34,11 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
   queued-roadmap-done             a queued roadmap in foundation/roadmaps/ whose rows are all done
   carried-target-settled          a carried row of a live roadmap (`carried (to <roadmap> <ID>, #N)`) whose target
                                   item is done, dropped or in no roadmap at all; it would count as open forever.
-                                  `--fix` settles a done or dropped target; a missing one is fixed by hand
+                                  `--fix` settles a done or dropped target; a missing one is fixed by hand.
+                                  Legacy forms (`carried (XX-1, done <date>)`, `moved to XX-1`, `-> XX-1`, a bare ID)
+                                  are followed the same way
+  carried-target-unknown          a carried row of a live roadmap that names no item the tool can follow (no ID, or
+                                  a roadmap that does not hold the row's ID); the finding says what to write
   roadmap-item-shape              a live roadmap (roadmap.md or a queued one) that readers cannot parse (§5): item
                                   blocks but no at-a-glance rows, an item block whose ID has no row, a row status
                                   outside the vocabulary, an item block whose `Status` contradicts its row, or
@@ -102,7 +106,7 @@ import ci_config  # noqa: E402
 import dependency_audit  # noqa: E402
 from context_state import (  # noqa: E402
     ARCHIVE_ROADMAPS_DIR, CHANGES_DIR, OWNER_SECTION, QUEUED_DIR, RELEASE_SECTION, ROADMAP_PATH, STATE_PATH,
-    TITLE_MAX, WORKFLOW_PATH, FsReader, build_state, carried_rows, frontmatter, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
+    TITLE_MAX, WORKFLOW_PATH, FsReader, build_state, carried_rows, carried_unknown_message, frontmatter, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
     read_workflow, sections, settled_carried_status,
     staleness,
 )
@@ -168,10 +172,14 @@ def check_reused_change_ids(reader) -> list[Finding]:
 
 
 def check_carried_targets(reader) -> list[Finding]:
-    """`carried-target-settled`: a carried row of a live roadmap whose target item is done, dropped or missing."""
+    """`carried-target-settled`: a carried row of a live roadmap whose target item is done, dropped or missing;
+    `carried-target-unknown`: a carried row that names no item the tool can follow (WORKFLOW §5.3)."""
     findings: list[Finding] = []
     for entry in carried_rows(reader):
         if entry["verdict"] == "open":
+            continue
+        if entry["verdict"] == "unknown":
+            findings.append(Finding("carried-target-unknown", entry["path"], carried_unknown_message(entry)))
             continue
         target = f"{entry['target_id']} ({entry['target_path']})"
         if entry["verdict"] == "missing":

@@ -26,7 +26,10 @@ These shapes are mechanical, and only files under `context/` are edited:
                            XX-1, #N)`) whose target is done becomes `done (in <roadmap> XX-1, #N)`, one whose target
                            was dropped becomes `dropped (target <roadmap> XX-1 dropped, #N)` (its item block too);
                            the target is looked up in the named roadmap, then in the archived ones (a closed
-                           roadmap moved there); a target no roadmap holds is left alone and named
+                           roadmap moved there); a target no roadmap holds is left alone and named. Rows in a
+                           legacy form (`carried (XX-1, done <date>)`, `moved to XX-1`, `-> XX-1`, a bare ID) settle
+                           the same way, normalised to the standard form; a carried row that names no item it can
+                           follow is left alone, and the skip says exactly what to write (`carried-target-unknown`)
   block status             an item block of a live roadmap (roadmap.md, a queued one) whose `- **Status:**`
                            contradicts its at-a-glance row takes the row's status cell (scripts write the row;
                            the block mirrors it, WORKFLOW §5)
@@ -373,11 +376,14 @@ class _Overlay:
 
 def _plan_carried_targets(reader, files: dict[str, str], edits: list[dict], skipped: list[dict]) -> None:
     """Carried rows of live roadmaps whose target item is done or dropped take the target's outcome."""
-    from context_state import carried_rows, settle_carried
+    from context_state import carried_rows, carried_unknown_message, settle_carried
 
     overlay = _Overlay(reader, files)
     for entry in carried_rows(overlay):
-        if entry["verdict"] == "missing":
+        if entry["verdict"] == "unknown":
+            skipped.append({"code": "carried-target-unknown", "path": entry["path"], "target": entry["id"],
+                            "why": carried_unknown_message(entry)})
+        elif entry["verdict"] == "missing":
             skipped.append({"code": "carried-target-settled", "path": entry["path"], "target": entry["target_id"],
                             "why": f"{entry['id']} is carried to {entry['target_id']}, which no roadmap holds: "
                                    "point the row at the item that took the work, or mark it dropped"})

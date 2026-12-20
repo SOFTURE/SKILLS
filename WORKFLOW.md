@@ -520,15 +520,21 @@ later roadmap into the active one, a close that moves an open row on (§5.2). It
 - **Settled with the target.** Once the target is `done`, the carried row becomes `done (in <roadmap> <ID>, #N)`;
   once the target is dropped (declined), `dropped (target <roadmap> <ID> dropped, #N)`; its item block follows. A
   target that is `done_code` still waits (its release settles it to `done`, and the carried row with it). The
-  target is looked up in the roadmap the row names, then in the archived roadmaps (a closed roadmap moved there),
-  and a target that was carried on again is followed to the item that holds the work. `wt-roadmap.py done`,
+  target is looked up in the roadmap the row names, then in the live roadmaps, then in the archived roadmaps (a
+  closed roadmap moved there), and a target that was carried on again is followed to the item that holds the work. `wt-roadmap.py done`,
   `released` and `sync` (`roadmap-sync`) settle these rows of the live roadmaps in the same commit;
   `doctor --fix --write` settles the ones already left behind (an upgrade, a hand edit).
 - **Guarded.** The doctor fails `carried-target-settled` on a carried row whose target is done, dropped or in no
   roadmap at all, naming the row and the target. A carried row whose target still waits stays as it is.
 
-A carried row without a target ID (`carried (to roadmaps/roadmap-payments.md)`, older archives) names no item;
-nothing settles or checks it.
+- **Legacy forms.** Rows written by hand before this form are read generically: `carried (AG-6, done 2026-10-05)`,
+  `moved to AG-6`, `-> AG-6`, a bare `AG-6` (the first item ID other than the row's own, with the roadmap path and
+  `#N` references the text holds). They settle the same way, normalised to `done (in <roadmap> <ID>, #N)`. A row
+  that names only a roadmap (`carried (to roadmaps/roadmap-payments.md)`) is followed to its own ID in that roadmap.
+- **Never silent.** A carried row of a live roadmap that names no item the tool can follow (no ID, or a roadmap that
+  does not hold the row's ID) fails `carried-target-unknown`, naming the row and what to write: `carried (to
+  <roadmap> <ID>, #N)`, or `dropped (<reason>)` if nothing took the work. Carried rows of archived roadmaps are not
+  checked.
 
 ## 6. `plan.md`
 
@@ -1084,7 +1090,8 @@ its own `change.md` without touching `state.json`, and stays green.
 | `archived-roadmap-summary` | an archived roadmap whose `## Summary` item table (the table with a merge column; other tables there are ignored) holds a placeholder in the merge column; a SHA, a release tag, `carried`, `dropped` and `— <reason>` pass |
 | `archived-roadmap-open-checks` | an archived roadmap with an unticked `## Owner decisions and checks` entry, or an unticked `## Before the next release` step once its release is recorded or a later roadmap was closed |
 | `queued-roadmap-done` | a queued roadmap whose rows are all done, never archived |
-| `carried-target-settled` | a carried row of a live roadmap (`carried (to <roadmap> <ID>, #N)`) whose target item is done, dropped, or in no roadmap at all (§5.3) |
+| `carried-target-settled` | a carried row of a live roadmap (`carried (to <roadmap> <ID>, #N)`) whose target item is done, dropped, or in no roadmap at all (§5.3); legacy forms are followed too |
+| `carried-target-unknown` | a carried row of a live roadmap that names no item the tool can follow (§5.3) |
 | `roadmap-item-shape` | a live roadmap (`roadmap.md`, `roadmaps/roadmap-*.md`) that apps reading it cannot parse (§5): item blocks but no at-a-glance row, an item block whose ID has no row, a row status outside the vocabulary, an item block whose `Status` contradicts its row, or an item block without a title; a row without an item block passes |
 | `backlog-without-roadmap` | `backlog/roadmap-<slug>/` without `roadmaps/roadmap-<slug>.md` (or the promoted main roadmap) |
 | `change-id-reused` | an open change (`changes/<id>/` or `backlog/<slug>/<id>/`) whose id an archived change (`archive/<date>-<id>/`) already uses; the roadmap sync would settle it from the old archive |

@@ -697,11 +697,13 @@ def pending_release_roadmaps(reader) -> list[str]:
 
 # ---------------------------------------------------------------- carried rows (WORKFLOW §5.3)
 
-# The detail of a carried row that names its target: `carried (to roadmap.md XX-1, #123)`,
-# `carried (to roadmaps/roadmap-later.md LT-1, #12)`. A carried row without a target ID (`carried (to <path>)`,
-# older archives) names no item, so nothing settles or checks it.
+# The detail of a carried row in the standard form (WORKFLOW §5.3): `carried (to roadmap.md XX-1, #123)`,
+# `carried (to roadmaps/roadmap-later.md LT-1, #12)`.
 CARRIED_TARGET_RE = re.compile(r"^to\s+`?(?P<path>(?:[\w.-]+/)*roadmap[\w.-]*\.md)`?\s+\**(?P<id>[A-Z]+-\d+)\**"
                                r"(?P<rest>(?:\s*,.*)?)$")
+# A roadmap path and an issue or PR reference anywhere in a carried row written in another (legacy) form.
+CARRIED_PATH_RE = re.compile(r"(?P<path>(?:[\w.-]+/)*roadmap[\w.-]*\.md)")
+CARRIED_REF_RE = re.compile(r"(?<![\w&])#\d+\b")
 ITEM_HEADING_RE = re.compile(r"^###\s+\*{0,2}(?P<id>[A-Z]+-\d+)\*{0,2}\s*:")
 BLOCK_STATUS_LINE_RE = re.compile(r"^- \*\*Status:\*\*\s*(?P<status>.+)$")
 FOUNDATION_PREFIX = "context/foundation/"
@@ -717,65 +719,135 @@ def live_roadmap_files(reader) -> list[str]:
     return paths + sorted(_roadmap_files(reader, QUEUED_DIR, r"^roadmap-.+\.md$"))
 
 
-def carried_target(detail: str | None) -> dict | None:
-    """`{"path": <context/foundation/...>, "id": <target ID>, "refs": <what follows, e.g. "#123">}` of a carried row's
-    detail, or None when it names no target item."""
-    match = CARRIED_TARGET_RE.match((detail or "").strip())
-    if not match:
+def _foundation_path(path: str) -> str:
+    path = path.strip("`")
+    return path if path.startswith(FOUNDATION_PREFIX) else FOUNDATION_PREFIX + path.lstrip("./")
+
+
+def carried_target(detail: str | None, own_id: str | None = None) -> dict | None:
+    """Where a carried row says its work went: `{"path": <context/foundation/...> or None, "id": <target ID> or None,
+    "refs": <issue/PR refs, e.g. "#123">, "legacy": <not the standard form>}`, or None when the text names nothing.
+
+    The standard form is `to <roadmap> <ID>, #N`. Rows written by hand before it keep other forms, read generically:
+    `AG-6, done 2026-10-05`, `moved to AG-6`, `-> AG-6`, a bare `AG-6`, `to roadmaps/roadmap-x.md`: the first item
+    ID other than the row's own, the first roadmap path and every `#N` reference in the text. `path` None means the
+    row names no roadmap (look the ID up everywhere); `id` None means it names a roadmap but no item (the item moved
+    there under its own ID).
+    """
+    text = (detail or "").strip()
+    match = CARRIED_TARGET_RE.match(text)
+    if match and match["id"] != own_id:
+        return {"path": _foundation_path(match["path"]), "id": match["id"],
+                "refs": match["rest"].strip().lstrip(",").strip(), "legacy": False}
+    path = CARRIED_PATH_RE.search(text)
+    ids = [rid for rid in ID_RE.findall(text) if rid != own_id]
+    if not path and not ids:
         return None
-    path = match["path"]
-    path = path if path.startswith(FOUNDATION_PREFIX) else FOUNDATION_PREFIX + path.lstrip("./")
-    return {"path": path, "id": match["id"], "refs": match["rest"].strip().lstrip(",").strip()}
+    return {"path": _foundation_path(path["path"]) if path else None, "id": ids[0] if ids else None,
+            "refs": ", ".join(dict.fromkeys(CARRIED_REF_RE.findall(text))), "legacy": True}
 
 
-def _find_item(reader, path: str, rid: str) -> tuple[str, dict] | None:
-    """The roadmap file and row of item `rid`: the file the carry names first; when that roadmap was archived (or
-    the item is not there), the archived roadmaps, newest first."""
-    for candidate in [path, *reversed(archived_roadmap_files(reader))]:
+def _carried_text(status_cell: str) -> str:
+    """What a carried status cell says after the keyword: the parenthesised detail, or the bare tail
+    (`carried -> AG-6`, `carried: moved to AG-6`)."""
+    text = status_cell.replace("**", "").strip()
+    text = re.sub(r"^carried\b", "", text).strip()
+    return text[1:-1].strip() if text.startswith("(") and text.endswith(")") else text
+
+
+def _find_item(reader, path: str | None, rid: str, skip: tuple[str, str] | None = None) -> tuple[str, dict] | None:
+    """The roadmap file and row of item `rid`: the roadmap the carry names first, then the live roadmaps, then the
+    archived ones, newest first (a closed roadmap moved there). `skip` (path, ID) is the carried row itself."""
+    seen = []
+    for candidate in [*([path] if path else []), *live_roadmap_files(reader), *reversed(archived_roadmap_files(reader))]:
+        if candidate in seen:
+            continue
+        seen.append(candidate)
         for row in roadmap_rows(reader.read(candidate) or ""):
-            if row["id"] == rid:
+            if row["id"] == rid and (candidate, rid) != skip:
                 return candidate, row
     return None
 
 
+def _status_cells(text: str) -> dict[str, str]:
+    """ID -> the raw status cell of each at-a-glance row (the first row of an ID wins, as in `roadmap_rows`)."""
+    found: dict[str, str] = {}
+    for line in (text or "").splitlines():
+        if ROW_RE.match(line):
+            parts = cells(line)
+            if len(parts) >= 3:
+                found.setdefault(ID_RE.search(parts[0]).group(0), parts[-1])
+    return found
+
+
 def carried_rows(reader) -> list[dict]:
-    """Every carried row of a live roadmap that names its target item, with where that target stands.
+    """Every carried row of a live roadmap, with where its target stands.
 
     `verdict` is `done` (the target is done), `dropped` (the target was dropped or declined), `missing` (no roadmap,
-    live or archived, has the target ID) or `open` (the target still waits; `done_code` counts as open until the
+    live or archived, has the target ID), `unknown` (the row names no item that can be followed: no ID, or a roadmap
+    that does not hold the row's own ID) or `open` (the target still waits; `done_code` counts as open until the
     release settles it). A target that was itself carried on is followed to the item that finally holds the work.
+    Rows in a legacy form (`carried (AG-6, done 2026-10-05)`, `moved to AG-6`, ...) resolve the same way (`legacy`).
     """
     found = []
     for path in live_roadmap_files(reader):
-        for row in roadmap_rows(reader.read(path) or ""):
+        text = reader.read(path) or ""
+        raw = _status_cells(text)
+        for row in roadmap_rows(text):
             if row["status"] != "carried":
                 continue
-            target = carried_target(row["detail"])
-            if not target:
+            stated = _carried_text(raw.get(row["id"], ""))
+            target = carried_target(stated, row["id"])
+            base = {"path": path, "id": row["id"], "stated": stated}
+            if target is None or (target["id"] is None and target["path"] in (None, path)):
+                found.append({**base, "target_path": None, "target_id": None, "target_status": None, "refs": "",
+                              "legacy": True, "verdict": "unknown"})
                 continue
-            where, item, refs = target["path"], target["id"], target["refs"]
-            hit = _find_item(reader, where, item)
+            legacy = target["legacy"]
+            if target["id"] is None:
+                # `carried (to roadmaps/roadmap-x.md)`: the item moved there under its own ID, or it names no item.
+                where, item, refs = target["path"], row["id"], target["refs"]
+                hits = [r for r in roadmap_rows(reader.read(where) or "") if r["id"] == item]
+                if not hits:
+                    found.append({**base, "target_path": where, "target_id": None, "target_status": None,
+                                  "refs": refs, "legacy": True, "verdict": "unknown"})
+                    continue
+                hit = (where, hits[0])
+            else:
+                where, item, refs = target["path"], target["id"], target["refs"]
+                hit = _find_item(reader, where, item, skip=(path, row["id"]))
             for _ in range(CARRY_HOPS):
                 if not hit or hit[1]["status"] != "carried":
                     break
-                onward = carried_target(hit[1]["detail"])
-                if not onward:
+                onward = carried_target(_carried_text(_status_cells(reader.read(hit[0]) or "").get(item, "")), item)
+                if not onward or onward["id"] is None:
                     break
                 where, item = onward["path"], onward["id"]
                 refs = refs or onward["refs"]
-                hit = _find_item(reader, where, item)
+                hit = _find_item(reader, where, item, skip=(hit[0], hit[1]["id"]))
             if hit is None:
-                verdict, status = "missing", None
+                verdict, status, where = "missing", None, where or None
             else:
                 where, status = hit[0], hit[1]["status"]
                 verdict = status if status in ("done", "dropped") else "open"
-            found.append({"path": path, "id": row["id"], "target_path": where, "target_id": item,
-                          "target_status": status, "refs": refs, "verdict": verdict})
+            found.append({**base, "target_path": where, "target_id": item, "target_status": status, "refs": refs,
+                          "legacy": legacy, "verdict": verdict})
     return found
+
+
+def carried_unknown_message(entry: dict) -> str:
+    """What the doctor says about a carried row it cannot follow, with the exact text the owner or thread writes."""
+    stated = entry.get("stated") or ""
+    said = f" (`carried ({stated})`)" if stated else ""
+    return (f"{entry['id']} is carried{said} but names no item the tool can follow; write the item that took the "
+            f"work: `carried (to <roadmap> <ID>, #N)` (e.g. `carried (to roadmap.md XX-1, #12)`), or "
+            f"`dropped (<reason>)` if nothing took it")
 
 
 def settled_carried_status(entry: dict) -> str | None:
     """The status a carried row takes once its target settled, or None while the target is open or missing."""
+    if entry["verdict"] not in ("done", "dropped"):
+        return None
     where = entry["target_path"]
     where = where[len(FOUNDATION_PREFIX):] if where.startswith(FOUNDATION_PREFIX) else where
     refs = f", {entry['refs']}" if entry["refs"] else ""
