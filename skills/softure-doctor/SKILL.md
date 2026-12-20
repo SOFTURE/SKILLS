@@ -75,6 +75,7 @@ Each problem is one line `FAIL <code> <path>: <what>`. Fix the file it names, ne
 | `archived-roadmap-summary` | put the merge SHA (`git log --merges --grep "<change-id>"`) into the row's merge cell. Only the item table (the one with a merge column) is read; a SHA, a release tag (where the roadmap records a release instead of a merge), `carried`, `dropped` and `— <reason>` pass |
 | `queued-roadmap-done` | archive the finished queued roadmap to `foundation/archive/` |
 | `carried-target-settled` | a carried row of a live roadmap (`carried (to <roadmap> <ID>, #N)`) whose target is done or dropped is mechanical (`--fix` writes `done (in <roadmap> <ID>, #N)` or `dropped (target <roadmap> <ID> dropped, #N)`); a target no roadmap holds: point the row at the item that took the work, or mark it dropped with the reason |
+| `carried-target-unknown` | a carried row of a live roadmap that names no item the tool can follow (no ID, or a roadmap that does not hold the row's ID): write `carried (to <roadmap> <ID>, #N)`, or `dropped (<reason>)` if nothing took the work |
 | `roadmap-item-shape` | a live roadmap (`roadmap.md` or a queued one) apps cannot read: give every `### <ID>: <title>` block its at-a-glance row, keep row statuses in the vocabulary (§5), give each block a title. A block `Status` that contradicts its row is mechanical (`--fix` copies the row's status) |
 | `backlog-without-roadmap` | move live entries to a queued roadmap, then remove the folder |
 | `change-id-reused` | give the open change a unique id: rename its folder, its `change_id` and its roadmap row |
@@ -107,7 +108,10 @@ mechanical:
   `done` becomes `done (in roadmap.md XX-1, #N)`, one whose target was dropped becomes `dropped (target roadmap.md
   XX-1 dropped, #N)`, its item block too. The target is looked up in the roadmap the row names, then in the archived
   ones (a closed roadmap moved there), following a target that was carried on. A target that still waits stays
-  carried; one no roadmap holds is left alone and named (`carried-target-settled`).
+  carried; one no roadmap holds is left alone and named (`carried-target-settled`). Rows in a legacy form
+  (`carried (XX-1, done <date>)`, `moved to XX-1`, `-> XX-1`, a bare ID) are followed and settled the same way; a
+  carried row that names no item it can follow is left alone and the skip says what to write
+  (`carried-target-unknown`).
 - an item block of a live roadmap whose `- **Status:**` contradicts its at-a-glance row takes the row's status cell
   (the row is what scripts write; the block mirrors it).
 

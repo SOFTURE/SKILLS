@@ -146,9 +146,85 @@ class CarriedRowsTest(unittest.TestCase):
                          "done (in roadmaps/roadmap-v2.md VT-3, #12)")
         self.assertEqual(entries["SR-1"]["verdict"], "done")
 
-    def test_a_carried_row_without_a_target_id_is_left_alone(self) -> None:
+    def test_a_carried_row_without_a_target_id_cannot_be_followed(self) -> None:
+        """#134: a carried row the tool cannot follow is a defect, not an exemption."""
         tree = self.project(roadmap("search", [("SR-1", "fuzzy", "done")]), "carried (to roadmaps/roadmap-v2.md)")
-        self.assertEqual(context_state.carried_rows(tree.reader()), [])
+        entry = self.entry(tree)
+        self.assertEqual((entry["verdict"], entry["target_id"]), ("unknown", None))
+        self.assertEqual(context_state.settle_carried(tree.reader()), ({}, []))
+
+    def test_a_roadmap_only_carry_follows_the_same_id_in_that_roadmap(self) -> None:
+        tree = self.project(roadmap("search", [("SR-1", "fuzzy", "done")]), "carried (to roadmaps/roadmap-v2.md)",
+                            {"context/foundation/roadmaps/roadmap-v2.md": roadmap("v2", [("LT-1", "fuzzy-v2", "done")],
+                                                                                   status="waiting")})
+        entry = self.entry(tree)
+        self.assertEqual((entry["verdict"], entry["target_id"]), ("done", "LT-1"))
+        self.assertEqual(context_state.settled_carried_status(entry), "done (in roadmaps/roadmap-v2.md LT-1)")
+
+    # ------------------------------------------------------------ legacy forms (#134)
+
+    def assert_legacy_settles(self, status: str, expected: str, extra: dict[str, str] | None = None,
+                              active: str | None = None) -> Tree:
+        tree = self.project(active or roadmap("search", [("SR-1", "fuzzy", "done")]), status, extra)
+        entry = self.entry(tree)
+        self.assertEqual((entry["verdict"], entry["legacy"]), ("done", True), entry)
+        _, rows = context_state.settle_carried(tree.reader())
+        self.assertEqual(rows, [{"path": LATER, "id": "LT-1", "status": expected}])
+        return tree
+
+    def test_legacy_id_with_a_done_date_is_followed(self) -> None:
+        self.assert_legacy_settles("carried (SR-1, done 2026-10-05)", "done (in roadmap.md SR-1)")
+
+    def test_legacy_moved_to_is_followed(self) -> None:
+        self.assert_legacy_settles("carried (moved to SR-1, #7)", "done (in roadmap.md SR-1, #7)")
+
+    def test_legacy_arrow_without_parentheses_is_followed(self) -> None:
+        self.assert_legacy_settles("carried -> SR-1", "done (in roadmap.md SR-1)")
+        self.assert_legacy_settles("carried (→ SR-1)", "done (in roadmap.md SR-1)")
+
+    def test_legacy_bare_id_is_followed(self) -> None:
+        self.assert_legacy_settles("**carried** (SR-1)", "done (in roadmap.md SR-1)")
+
+    def test_legacy_target_in_an_archive_is_found(self) -> None:
+        """The issue's example: the target was done in the main roadmap, since archived."""
+        archived = roadmap("search", [("SR-1", "fuzzy", "done")], status="done")
+        self.assert_legacy_settles("carried (SR-1, done 2026-10-05)", "done (in archive/2026-11-01-roadmap.md SR-1)",
+                                   {"context/foundation/archive/2026-11-01-roadmap.md": archived},
+                                   active=roadmap("next", [("NX-1", "next-thing", "ready")]))
+
+    def test_legacy_target_in_another_queued_roadmap_is_found(self) -> None:
+        self.assert_legacy_settles("carried (VT-3)", "done (in roadmaps/roadmap-v2.md VT-3)",
+                                   {"context/foundation/roadmaps/roadmap-v2.md":
+                                    roadmap("v2", [("VT-3", "fuzzy-v2", "done")], status="waiting")})
+
+    def test_legacy_chain_is_followed(self) -> None:
+        tree = self.project(roadmap("search", [("SR-1", "fuzzy", "carried (moved to VT-3)")]),
+                            "carried (SR-1, done 2026-10-05)",
+                            {"context/foundation/roadmaps/roadmap-v2.md": roadmap("v2", [("VT-3", "fuzzy-v2", "done")],
+                                                                                   status="waiting")})
+        entries = {entry["id"]: entry for entry in context_state.carried_rows(tree.reader())}
+        self.assertEqual((entries["LT-1"]["target_id"], entries["LT-1"]["verdict"]), ("VT-3", "done"))
+        self.assertEqual((entries["SR-1"]["target_id"], entries["SR-1"]["verdict"]), ("VT-3", "done"))
+
+    def test_legacy_target_that_still_waits_keeps_the_row(self) -> None:
+        tree = self.project(roadmap("search", [("SR-1", "fuzzy", "ready")]), "carried (SR-1, done 2026-10-05)")
+        self.assertEqual(self.entry(tree)["verdict"], "open")
+        self.assertEqual(doctor.check_carried_targets(tree.reader()), [])
+
+    def test_legacy_missing_target_fails(self) -> None:
+        tree = self.project(roadmap("search", [("SR-1", "fuzzy", "done")]), "carried (SR-9, done 2026-10-05)")
+        self.assertEqual(self.entry(tree)["verdict"], "missing")
+        self.assertEqual([f.code for f in doctor.check_carried_targets(tree.reader())], ["carried-target-settled"])
+
+    def test_a_carried_row_naming_nothing_is_unknown(self) -> None:
+        for status in ("carried", "carried (later)", "carried (to the next roadmap)"):
+            with self.subTest(status=status):
+                tree = self.project(roadmap("search", [("SR-1", "fuzzy", "done")]), status)
+                self.assertEqual(self.entry(tree)["verdict"], "unknown")
+
+    def test_the_row_own_id_is_not_its_target(self) -> None:
+        tree = self.project(roadmap("search", [("SR-1", "fuzzy", "done")]), "carried (LT-1 moved on)")
+        self.assertEqual(self.entry(tree)["verdict"], "unknown")
 
     # ------------------------------------------------------------ state.json
 
@@ -189,6 +265,30 @@ class CarriedRowsTest(unittest.TestCase):
         _, out = tree.doctor("--fix")
         self.assertIn(f"skip {LATER}: `SR-9`: LT-1 is carried to SR-9, which no roadmap holds", out)
         self.assertIn("carried (to roadmap.md SR-9, #12)", tree.read(LATER))
+
+    def test_doctor_fails_on_a_legacy_row_and_fix_normalises_it(self) -> None:
+        tree = self.project(roadmap("search", [("SR-1", "fuzzy", "done")]), "carried (SR-1, done 2026-10-05)")
+        code, out = tree.doctor()
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"FAIL carried-target-settled {LATER}: LT-1 is still carried but its target SR-1", out)
+        tree.doctor("--fix", "--write")
+        later = tree.read(LATER)
+        self.assertIn("| done (in roadmap.md SR-1) |", later)
+        self.assertIn("- **Status:** done (in roadmap.md SR-1)\n", later)
+        _, out = tree.doctor()
+        self.assertNotIn("carried-target", out)
+
+    def test_doctor_fails_on_an_unknown_target_and_fix_says_what_to_write(self) -> None:
+        tree = self.project(roadmap("search", [("SR-1", "fuzzy", "done")]), "carried (to the next roadmap)")
+        code, out = tree.doctor()
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"FAIL carried-target-unknown {LATER}: LT-1 is carried (`carried (to the next roadmap)`) but "
+                      "names no item the tool can follow", out)
+        self.assertIn("`carried (to <roadmap> <ID>, #N)`", out)
+        _, out = tree.doctor("--fix", "--write")
+        self.assertIn(f"skip {LATER}: `LT-1`: LT-1 is carried", out)
+        self.assertIn("`dropped (<reason>)`", out)
+        self.assertIn("carried (to the next roadmap)", tree.read(LATER))
 
     def test_doctor_passes_a_carried_row_whose_target_still_waits(self) -> None:
         tree = self.project(roadmap("search", [("SR-1", "fuzzy", "ready")]), "carried (to roadmap.md SR-1, #12)")

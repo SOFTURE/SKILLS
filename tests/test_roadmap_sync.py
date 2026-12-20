@@ -414,6 +414,20 @@ class RoadmapSyncTest(unittest.TestCase):
         self.assertIn("LT-2 done (carried)", result.stdout)
         self.assertIn("| done (in roadmap.md WK-3, #9) |", self.origin_file("context/foundation/roadmaps/roadmap-later.md"))
 
+    def test_sync_settles_a_carried_row_in_a_legacy_form(self) -> None:
+        """#134: a row written by hand before the standard form (`carried (WK-3, done <date>)`) settles too."""
+        self.setup_later()
+        self.write("context/foundation/roadmaps/roadmap-later.md",
+                   LATER_ROADMAP.replace("carried (to roadmap.md WK-2, #13)", "carried (WK-3, done 2026-10-05)"))
+        self.git("commit", "-q", "-am", "legacy carry to WK-3")
+        self.git("push", "-q", "origin", "main")
+        result = self.run_py(SCRIPT, "sync", "--push")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("LT-2 done (carried)", result.stdout)
+        later = self.origin_file("context/foundation/roadmaps/roadmap-later.md")
+        self.assertIn("| done (in roadmap.md WK-3) |", later)
+        self.assertIn("- **Status:** done (in roadmap.md WK-3)", later)
+
     def test_sync_settles_a_queued_roadmap_row_in_its_own_file(self) -> None:
         self.setup_queued()
         self.archive_on_branch("fuzzy-search", "fuzzy-search",
