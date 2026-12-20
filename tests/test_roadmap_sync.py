@@ -74,6 +74,27 @@ updated: 2026-01-01
 - **Change ID:** `search-ranking`
 - **Status:** ready
 """
+LATER_ROADMAP = """---
+roadmap: later
+status: waiting
+trigger: "the owner picks an item up"
+updated: 2026-01-01
+---
+# Roadmap later
+
+| ID | Change | Outcome | Prerequisites | Mode | Status |
+| --- | --- | --- | --- | --- | --- |
+| **LT-1** | `search-titles-later` | a title search | — | autonomous | carried (to roadmap.md WK-1, #12) |
+| **LT-2** | `export-pages-later` | a PDF export | — | autonomous | carried (to roadmap.md WK-2, #13) |
+
+### LT-1: Search titles
+- **Change ID:** `search-titles-later`
+- **Status:** carried (to roadmap.md WK-1, #12)
+
+### LT-2: Export pages
+- **Change ID:** `export-pages-later`
+- **Status:** carried (to roadmap.md WK-2, #13)
+"""
 SYNC_WORKFLOW = """name: roadmap-sync
 on:
   push:
@@ -346,6 +367,52 @@ class RoadmapSyncTest(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "state")
         self.git("push", "-q", "origin", "main")
+
+    def setup_later(self) -> None:
+        """A later roadmap whose rows were raised into the active roadmap as WK-1 and WK-2 (#132)."""
+        self.setup_main()
+        self.write("context/foundation/roadmaps/roadmap-later.md", LATER_ROADMAP)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "later roadmap")
+        self.assertEqual(self.run_py(os.path.join(ROOT, "skills", "softure-doctor", "scripts", "context_state.py"),
+                                     "write").returncode, 0)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "state")
+        self.git("push", "-q", "origin", "main")
+
+    def test_sync_settles_a_carried_row_once_its_target_is_done(self) -> None:
+        self.setup_later()
+        self.merge_both()
+        result = self.run_py(SCRIPT, "sync", "--push")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("docs(roadmap): sync after merge: WK-1 done, WK-2 done_code, LT-1 done (carried)", result.stdout)
+        later = self.origin_file("context/foundation/roadmaps/roadmap-later.md")
+        self.assertIn("| **LT-1** | `search-titles-later` | a title search | — | autonomous | "
+                      "done (in roadmap.md WK-1, #12) |", later)
+        self.assertIn("- **Status:** done (in roadmap.md WK-1, #12)", later)
+        # WK-2 waits for the release (done_code): the row carried to it stays carried.
+        self.assertIn("| carried (to roadmap.md WK-2, #13) |", later)
+        self.git("fetch", "-q", "origin", "main")
+        self.assertIsNone(context_state.staleness(context_state.GitReader(self.repo, "origin/main")))
+        state = json.loads(self.origin_file("context/state.json"))
+        entry = next(q for q in state["queued"] if q["slug"] == "later")
+        self.assertEqual((entry["done"], entry["total"]), (1, 1))
+        self.assertEqual([item["id"] for item in entry["items"]], ["LT-1"])
+        # A second run settles nothing more.
+        again = self.run_py(SCRIPT, "sync", "--push")
+        self.assertIn("already in sync", again.stdout)
+
+    def test_sync_settles_a_carried_row_left_behind_before_the_upgrade(self) -> None:
+        """A target done before this version: the next sync (any merge) settles the carried row."""
+        self.setup_later()
+        self.write("context/foundation/roadmaps/roadmap-later.md",
+                   LATER_ROADMAP.replace("carried (to roadmap.md WK-2, #13)", "carried (to roadmap.md WK-3, #9)"))
+        self.git("commit", "-q", "-am", "carry to WK-3")
+        self.git("push", "-q", "origin", "main")
+        result = self.run_py(SCRIPT, "sync", "--push")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("LT-2 done (carried)", result.stdout)
+        self.assertIn("| done (in roadmap.md WK-3, #9) |", self.origin_file("context/foundation/roadmaps/roadmap-later.md"))
 
     def test_sync_settles_a_queued_roadmap_row_in_its_own_file(self) -> None:
         self.setup_queued()

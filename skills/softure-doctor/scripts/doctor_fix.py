@@ -22,9 +22,15 @@ These shapes are mechanical, and only files under `context/` are edited:
                            roadmap that exists (queued, archived or the live one): the check is ticked
                            `- [x] <text> — carried to <path>`, the row (and its item block) becomes
                            `carried (to <path>)`; a marker whose roadmap does not exist is left alone and named
+  carried target           a carried row of a live roadmap that names its target item (`carried (to roadmap.md
+                           XX-1, #N)`) whose target is done becomes `done (in <roadmap> XX-1, #N)`, one whose target
+                           was dropped becomes `dropped (target <roadmap> XX-1 dropped, #N)` (its item block too);
+                           the target is looked up in the named roadmap, then in the archived ones (a closed
+                           roadmap moved there); a target no roadmap holds is left alone and named
   block status             an item block of a live roadmap (roadmap.md, a queued one) whose `- **Status:**`
                            contradicts its at-a-glance row takes the row's status cell (scripts write the row;
                            the block mirrors it, WORKFLOW §5)
+  state.json               regenerated when the edits above change what it derives (a project that keeps it)
 
 Everything else (an index row whose target is not in the history this checkout holds, a live index)
 is a judgement case: `doctor.py --sweep` lists it with evidence. A shallow clone works: what it cannot
@@ -230,6 +236,7 @@ def plan_fixes(reader, root: str | None) -> dict:
             files[rel] = "\n".join(lines)
 
     _plan_carried(reader, files, edits, skipped)
+    _plan_carried_targets(reader, files, edits, skipped)
     _plan_block_status(reader, files, edits)
 
     history = History(root)
@@ -271,7 +278,22 @@ def plan_fixes(reader, root: str | None) -> dict:
             what = f"`{missing['target']}` marked ({note})"
         files[missing["path"]] = "\n".join(lines)
         edits.append({"code": "index-missing-file", "path": missing["path"], "line": missing["line"], "what": what})
+    _plan_state(reader, files, edits)
     return {"edits": edits, "skipped": skipped, "files": files}
+
+
+def _plan_state(reader, files: dict[str, str], edits: list[dict]) -> None:
+    """A project that keeps context/state.json gets it regenerated when the edits change what it derives (a settled
+    carried row changes the roadmap counts), so the fix leaves no `state-stale` behind."""
+    from context_state import STATE_PATH, render_state
+
+    old = reader.read(STATE_PATH)
+    if not files or old is None:
+        return
+    new = render_state(_Overlay(reader, files))
+    if new != old:
+        files[STATE_PATH] = new
+        edits.append({"code": "state-stale", "path": STATE_PATH, "what": "regenerated after the edits above"})
 
 
 def _foundation_relative(path: str) -> str:
@@ -331,6 +353,39 @@ def _plan_carried(reader, files: dict[str, str], edits: list[dict], skipped: lis
                               "what": f"{row.group(1)} {old_status} -> {new_status}"})
         if lines != text.split("\n"):
             files[path] = "\n".join(lines)
+
+
+class _Overlay:
+    """A reader that sees the edits planned so far on top of `reader`."""
+
+    def __init__(self, reader, files: dict[str, str]) -> None:
+        self.reader, self.files = reader, files
+
+    def read(self, rel: str) -> str | None:
+        return self.files[rel] if rel in self.files else self.reader.read(rel)
+
+    def listdir(self, rel: str) -> list[tuple[str, bool]]:
+        return self.reader.listdir(rel)
+
+    def exists(self, rel: str) -> bool:
+        return rel in self.files or self.reader.exists(rel)
+
+
+def _plan_carried_targets(reader, files: dict[str, str], edits: list[dict], skipped: list[dict]) -> None:
+    """Carried rows of live roadmaps whose target item is done or dropped take the target's outcome."""
+    from context_state import carried_rows, settle_carried
+
+    overlay = _Overlay(reader, files)
+    for entry in carried_rows(overlay):
+        if entry["verdict"] == "missing":
+            skipped.append({"code": "carried-target-settled", "path": entry["path"], "target": entry["target_id"],
+                            "why": f"{entry['id']} is carried to {entry['target_id']}, which no roadmap holds: "
+                                   "point the row at the item that took the work, or mark it dropped"})
+    settled, rows = settle_carried(overlay)
+    files.update(settled)
+    for row in rows:
+        edits.append({"code": "carried-target-settled", "path": row["path"],
+                      "what": f"{row['id']} carried -> {row['status']}"})
 
 
 def _plan_block_status(reader, files: dict[str, str], edits: list[dict]) -> None:

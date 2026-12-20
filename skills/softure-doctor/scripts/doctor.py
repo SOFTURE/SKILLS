@@ -32,6 +32,9 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
   archived-roadmap-open-checks    an archived roadmap with unticked owner decisions or checks (or pre-release
                                   steps, once its release is recorded or a later roadmap was closed)
   queued-roadmap-done             a queued roadmap in foundation/roadmaps/ whose rows are all done
+  carried-target-settled          a carried row of a live roadmap (`carried (to <roadmap> <ID>, #N)`) whose target
+                                  item is done, dropped or in no roadmap at all; it would count as open forever.
+                                  `--fix` settles a done or dropped target; a missing one is fixed by hand
   roadmap-item-shape              a live roadmap (roadmap.md or a queued one) that readers cannot parse (§5): item
                                   blocks but no at-a-glance rows, an item block whose ID has no row, a row status
                                   outside the vocabulary, an item block whose `Status` contradicts its row, or
@@ -99,8 +102,8 @@ import ci_config  # noqa: E402
 import dependency_audit  # noqa: E402
 from context_state import (  # noqa: E402
     ARCHIVE_ROADMAPS_DIR, CHANGES_DIR, OWNER_SECTION, QUEUED_DIR, RELEASE_SECTION, ROADMAP_PATH, STATE_PATH,
-    TITLE_MAX, WORKFLOW_PATH, FsReader, build_state, frontmatter, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
-    read_workflow, sections,
+    TITLE_MAX, WORKFLOW_PATH, FsReader, build_state, carried_rows, frontmatter, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
+    read_workflow, sections, settled_carried_status,
     staleness,
 )
 
@@ -162,6 +165,23 @@ def check_reused_change_ids(reader) -> list[Finding]:
                     "from the old archive")
             for cid, folder in sorted(open_folders, key=lambda pair: pair[1])
             if cid in archived and reader.exists(f"{folder}change.md")]
+
+
+def check_carried_targets(reader) -> list[Finding]:
+    """`carried-target-settled`: a carried row of a live roadmap whose target item is done, dropped or missing."""
+    findings: list[Finding] = []
+    for entry in carried_rows(reader):
+        if entry["verdict"] == "open":
+            continue
+        target = f"{entry['target_id']} ({entry['target_path']})"
+        if entry["verdict"] == "missing":
+            what = (f"{entry['id']} is carried to {entry['target_id']}, which no live or archived roadmap holds; "
+                    "point the row at the item that took the work, or mark it dropped with the reason")
+        else:
+            what = (f"{entry['id']} is still carried but its target {target} is {entry['target_status']}; "
+                    f"`doctor --fix --write` settles it: `{settled_carried_status(entry)}`")
+        findings.append(Finding("carried-target-settled", entry["path"], what))
+    return findings
 
 
 def check_main_roadmap(reader) -> list[Finding]:
@@ -758,7 +778,7 @@ def run_checks(reader, root: str | None = None, baseline: bool = True, strict_st
         return []
     findings: list[Finding] = []
     for check in (check_main_roadmap, check_archived_changes, check_archived_roadmaps,
-                  check_queued_and_backlog, check_reused_change_ids, check_roadmap_shape, check_indexes, check_ci,
+                  check_queued_and_backlog, check_carried_targets, check_reused_change_ids, check_roadmap_shape, check_indexes, check_ci,
                   check_put_off_entries, check_incomplete_entries, check_entries_before_items, check_roadmap_sync):
         findings += check(reader)
     findings += check_state(reader, root, strict_state)

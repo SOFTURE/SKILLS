@@ -167,6 +167,31 @@ class ReleasedTest(unittest.TestCase):
         self.assertEqual([f.code for f in doctor.run_checks(reader, None) if f.severity == "fail"], [])
         self.assertEqual(self.git("status", "--porcelain"), "")
 
+    def test_released_settles_a_row_carried_to_an_item_it_closes(self) -> None:
+        """The release makes WK-8 done and closes its roadmap; the later row carried to WK-8 settles in the same
+        commit, pointing at the archive the item now lives in (#132)."""
+        self.finished_roadmap()
+        self.write("context/foundation/roadmaps/roadmap-later.md",
+                   "---\nproject: \"Shop\"\nroadmap: later\nversion: 1\nstatus: waiting\nbacklog: null\n"
+                   "trigger: \"the owner picks an item up\"\n---\n\n# Roadmap later\n\n## At a glance\n\n"
+                   "| ID | Change | Outcome | Depends on | Mode | Status |\n| --- | --- | --- | --- | --- | --- |\n"
+                   "| **LA-1** | `titles-later` | titles found | — | autonomous | carried (to roadmap.md WK-8, #3) |\n"
+                   "| **LA-2** | `other-later` | other | — | autonomous | proposed |\n")
+        self.commit("WK-8 merged")
+        self.git("tag", "-a", "v1.2.0", "-m", "v1.2.0")
+        result = self.run_script("released", "v1.2.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("settled LA-1 done (carried)", result.stdout)
+        archived = [path for path in self.git("ls-tree", "-r", "--name-only", "HEAD", "context/foundation").split()
+                    if re.match(r"context/foundation/archive/\d{4}-\d{2}-\d{2}-roadmap\.md$", path)]
+        self.assertEqual(len(archived), 1)
+        later = self.show("context/foundation/roadmaps/roadmap-later.md")
+        where = archived[0][len("context/foundation/"):]
+        self.assertIn(f"| done (in {where} WK-8, #3) |", later)
+        reader = context_state.GitReader(self.repo, "HEAD")
+        self.assertIsNone(context_state.staleness(reader))
+        self.assertEqual([f.code for f in doctor.run_checks(reader, None) if f.severity == "fail"], [])
+
     def queue_later_roadmap(self, link: str = "frontmatter") -> None:
         """A queued roadmap `later` whose only item already has its open change in `context/changes/`."""
         self.write("context/foundation/roadmaps/roadmap-later.md",
