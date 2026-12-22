@@ -353,23 +353,38 @@ def release_fields(release: dict) -> dict:
 WAITING_RELEASE_RE = re.compile(r"^release: (?P<ids>.+?) merged and waiting for a release$")
 
 
+def waiting_release(state: dict) -> tuple[list[str], str] | None:
+    """(item IDs, since) of the rows that wait for a release: `release_pending` (schema_version 5), else the `word`
+    entry an older state.json wrote into `owner_queue`; None when nothing waits."""
+    pending = state.get("release_pending")
+    if isinstance(pending, dict) and pending.get("items") and pending.get("since"):
+        return list(pending["items"]), pending["since"]
+    for entry in state.get("owner_queue") or []:
+        match = WAITING_RELEASE_RE.match(entry.get("text") or "")
+        if match and entry.get("kind") == "word" and entry.get("since"):
+            return [item.strip() for item in match["ids"].split(",")], entry["since"]
+    return None
+
+
+def owner_queue(state: dict) -> list[dict]:
+    """What waits for the owner: `owner_queue` without the `word` entry of an older state.json (a release is
+    status, WORKFLOW §12.1, never an entry to answer)."""
+    return [entry for entry in state.get("owner_queue") or [] if entry.get("kind") != "word"]
+
+
 def release_drift(row: dict) -> dict | None:
     """The forge released on or after the day rows started waiting for a release, and they still wait.
 
     `wt-roadmap.py released <tag>` settles them after the deploy (WORKFLOW §5.2); until it runs, every reader of
-    state.json shows a release word the owner already gave. Only a forge release counts: a version a roadmap
-    recorded itself is not news to the state.
+    state.json shows rows waiting for a release that is already out. Only a forge release counts: a version a
+    roadmap recorded itself is not news to the state.
     """
     if row.get("last_release_source") != "release" or not row.get("last_release_date"):
         return None
-    for entry in (row.get("state") or {}).get("owner_queue") or []:
-        match = WAITING_RELEASE_RE.match(entry.get("text") or "")
-        if not match or entry.get("kind") != "word" or not entry.get("since"):
-            continue
-        if row["last_release_date"] >= entry["since"]:
-            return {"release": row["last_release"], "release_date": row["last_release_date"],
-                    "items": [item.strip() for item in match["ids"].split(",")],
-                    "waiting_since": entry["since"], "settle": f"wt-roadmap.py released {row['last_release']}"}
+    waiting = waiting_release(row.get("state") or {})
+    if waiting and row["last_release_date"] >= waiting[1]:
+        return {"release": row["last_release"], "release_date": row["last_release_date"], "items": waiting[0],
+                "waiting_since": waiting[1], "settle": f"wt-roadmap.py released {row['last_release']}"}
     return None
 
 
@@ -424,13 +439,13 @@ def summary_cells(row: dict) -> list[str]:
     else:
         doctor_cell = check_cell(row)
     return [name, roadmap, str(len(state.get("queued", []))), str(len(state.get("open_changes", []))),
-            str(len(state.get("owner_queue", []))), release_cell(row), doctor_cell]
+            str(len(owner_queue(state))), release_cell(row), doctor_cell]
 
 
 def owner_entries(rows: list[dict]) -> list[dict]:
     entries = []
     for row in rows:
-        for entry in (row["state"] or {}).get("owner_queue", []):
+        for entry in owner_queue(row["state"] or {}):
             entries.append({"project": row["name"], **entry})
     entries.sort(key=lambda entry: (entry.get("since") or "", entry["project"], entry.get("text", "")))
     return entries

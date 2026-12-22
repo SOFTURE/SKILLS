@@ -176,8 +176,14 @@ one section at the end of the archived `change.md` (WORKFLOW §4), in this exact
 - **Done:** <outcome, one line>
 - **Owner check:** <item text> (Manual N.M)
 - **Owner step:** <exact step> (<why only the owner can do it>)
+- **Owner step (after release):** <exact step the owner can take only once it is released>
 - **Before the next release:** <what must happen before the next deploy>
 ```
+
+An `Owner step (after release):` (refresh a connector's tools in Claude, check a store listing) waits outside the
+owner queue until a release carries the item, then reaches the owner once (WORKFLOW §12.1). Use the same words as an
+open step of another item that needs the same action: `wt-roadmap.py done` merges them into one entry listing the
+items.
 
 Each `Owner check`, `Owner step` and `Before the next release` line takes the owner fields of WORKFLOW
 §12.1.1 as indented sub-items, prose in `chatLanguage` (commands, paths and names verbatim):

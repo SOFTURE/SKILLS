@@ -109,7 +109,7 @@ or languages.
                                     // files the branch changes; null = the full test gate
     "fullGatePaths": [],            // extra globs that force the full gates after a merge of <main> (built in: lockfiles,
                                     // package manifests, test runner and TypeScript config, test setup, hook config, CI)
-    "reports": { "every": 60, "hours": null, "idleHours": 24 }   // coordinator status reports: minutes (default 60, 0 = off), optional "10:00-22:30"
+    "reports": { "every": 60, "hours": null, "idleHours": 24 }   // coordinator status reports: minutes (default 60, 0 = off: no report routine, the heartbeat's duties run on events, rules/AGENTS.md), optional "10:00-22:30"
                                     // window; one recurring routine on full hours, `every` rounded up to a multiple of 60.
                                     // `hours: null` = around the clock (24/7), recommended for autonomous runs: the routine
                                     // is also the heartbeat that starts unblocked items and nudges stalled threads
@@ -268,6 +268,7 @@ Free-form. Orchestrators append signals here.
 - **Done:** <the `## Done` outcome, one line>
 - **Owner check:** <item text> (Manual N.M)          (one line per check; manual mode only)
 - **Owner step:** <exact step> (<reason>)             (one line per thing only the owner can do)
+- **Owner step (after release):** <exact step> (<reason>)  (a step the owner can take only once it is released)
 - **Before the next release:** <step>                  (one line per step)
 ```
 
@@ -487,7 +488,7 @@ Then, in one commit (`docs(roadmap): close <slug>`):
   `doctor.py`; a failure the close owns is fixed, any other is named in the report (§12).
 
 **After the release: settle the context.** Nothing else closes what a release answers, so every reader of
-`state.json` (the portfolio, a dashboard) would keep showing a release word the owner already gave. The session that
+`state.json` (the portfolio, a dashboard) would keep showing rows waiting for a release that is already out. The session that
 sees a release through runs `wt-roadmap.py released <tag>` (softure-worktree) on `<main>` right after
 the deploy's checks pass (a release without a deploy: right after the release). In one commit, with `context/state.json`:
 
@@ -945,8 +946,9 @@ spelling.
 
 ```jsonc
 {
-  "schema_version": 4,                // 2 adds owner_queue[].id; 3 adds the owner fields (§12.1.1) and chat_language;
-                                       // 4 adds owner_queue_pending
+  "schema_version": 5,                // 2 adds owner_queue[].id; 3 adds the owner fields (§12.1.1) and chat_language;
+                                       // 4 adds owner_queue_pending; 5 adds release_pending and after_release and
+                                       // drops the `word` entry
   "chat_language": "en",              // workflow.json chatLanguage, else language: the language of the owner fields
   "project": "Example clinic",         // workflow.json `project`, else the roadmap's, else the repository name; never null
   "mode": "autonomous", "main_branch": "main",
@@ -975,8 +977,13 @@ spelling.
   ],
   "owner_queue_pending": [             // owner entries that wait for items still to be built (not for the owner yet)
     { "id": "oq-3b1c0d2e4f", "kind": "step", "source": "context/foundation/roadmap.md#Before the next release",
-      "item": "SR-3", "since": "2026-11-10", "text": "Check the filters on production (**SR-3**)", "after": ["SR-3"] }
+      "item": "SR-3", "since": "2026-11-10", "text": "Check the filters on production (**SR-3**)", "after": ["SR-3"] },
+    { "id": "oq-9d2f4a1b7c", "kind": "step", "source": "context/foundation/roadmap.md#Owner decisions and checks",
+      "item": "SR-4", "since": "2026-11-10", "after_release": true, "after": ["SR-4", "SR-6"],
+      "text": "owner step (after release): refresh the connector's tools in Claude (**SR-4**, **SR-6**)" }
   ],
+  "release_pending": { "items": ["SR-4", "SR-6"], "since": "2026-11-09",   // merged, waiting for a release: status,
+                       "sources": ["context/foundation/roadmap.md"] },     // never an owner_queue entry; null if none
   "last_release": { "version": "v1.4.0", "date": "2026-10-02",   // as a closed roadmap recorded it (§5.2); the
                    "source": "context/foundation/archive/2026-09-30-roadmap.md" }   // portfolio asks the forge first
 }
@@ -990,7 +997,6 @@ is recorded, and the owner work the package-update routine records in `context/w
 
 | `kind` | Comes from |
 | --- | --- |
-| `word` | rows `done_code (…; waiting: release)` of the main roadmap (one entry: the release word) |
 | `decision` | open `- [ ]` entries under `## Owner decisions and checks` that are not owner steps; `routines.packageUpdates.hold` entries with `owner` (a bump held for the owner's decision, routines/package-updates.md) |
 | `step` | `owner step:` entries and manual-mode owner checks `(Manual N.M)`; open `## Before the next release` entries; `done_code` rows waiting for an owner step that has no entry; `**Owner step:**` / `**Owner check:**` lines of an open change's `## Roadmap handoff`; `routines.packageUpdates.ownerSteps` entries without `confirmed` |
 | `secret` | a `step` (or an owner hold) whose text names a secret, key, token, credential or password, also inside an environment variable name (`SOFTURE_EMAIL_KEY_SECRET`) |
@@ -1002,14 +1008,33 @@ shows it as "after the roadmap", never as waiting for the owner. This holds for 
 entry and for the steps and checks under `## Owner decisions and checks`; a decision, a secret, and a step for a
 `blocked` item (what the build waits for) reach the owner at once. An entry that names no item belongs to work
 already merged (a package bump, a migration) and is never held. Once its items are merged the entry enters
-`owner_queue` with the same `id`. The release word is never hand-written: it comes from the `done_code` rows.
+`owner_queue` with the same `id`. A release entry is never hand-written: the `done_code` rows are `release_pending`.
+
+**An `owner step (after release):` waits for the release that carries its items.** Some owner steps can only be
+taken once the release is deployed (refresh a connector's tools in Claude, check a store listing). A handoff writes
+them as `- **Owner step (after release):** <step>`, and the roadmap entry reads `owner step (after release): …`.
+Until every item it names is released (`done`; `done_code` is merged but not released) it is listed under
+`owner_queue_pending` with `after_release: true` and `after` naming the items not released yet; then it enters
+`owner_queue` once, keeping its `id` and `after_release`. `wt-roadmap.py released` never ticks it: the release is what
+makes it the owner's to take. The doctor never notes it as `owner-entry-before-item`.
+
+**One owner action is one entry.** When several items each need the same owner action, their steps are one entry
+that lists the items: `- [ ] owner step: <action> (**XX-1**, **XX-2**, **XX-3**)`. `wt-roadmap.py done` merges a new
+step into an open one with the same action (the same text without case, spacing and a closing period, and the same
+`(after release)` marker), keeping the first entry's place and sub-items; a one-line entry keeps every cited
+archive file after the list. The doctor fails duplicates (`owner-step-duplicate`) and `doctor --fix` merges them.
+
+**A release is status, not an owner entry.** The `done_code (…; waiting: release)` rows of the live roadmaps are
+`release_pending` (`items`, `since`: the oldest row's date, `sources`), never an `owner_queue` entry: the owner orders
+a release when a project has enough worth shipping, never item by item, so a reader shows it as information on the
+project. `state.json` before schema version 5 wrote it as an `owner_queue` entry of kind `word` (`release: <IDs>
+merged and waiting for a release`); a reader of such a file treats that entry as `release_pending`.
 In autonomous mode the doctor notes such entries (`owner-entry-before-item`, a note, never a failure): a check the
 run can do after the deploy belongs in the item's done-when or plan (`rules/AGENTS.md`, Operating mode:
 autonomous), not with the owner.
 
 A queued roadmap itself is never an entry: it waits for the owner's word by definition and is listed only under
-`queued` (§5.1). The queue holds only what really blocks work: owner steps, secrets, the release word and owner
-decisions, including those under a queued roadmap's `## Owner decisions and checks`.
+`queued` (§5.1). The queue holds only what really blocks work: owner steps, secrets and owner decisions, including those under a queued roadmap's `## Owner decisions and checks`.
 
 The idle placeholder `roadmap.md` (`status: idle` or `roadmap: none`) is no active roadmap, but a project between
 roadmaps still has owner steps: its open `## Owner decisions and checks` and `## Before the next release` entries
@@ -1068,7 +1093,7 @@ handoff` line (`- **Owner step:** …`) takes the same sub-items and `wt-roadmap
 `routines.packageUpdates` entry takes `title`, `why`, `steps`, `answers` and `refs` keys (routines/package-updates.md).
 
 The doctor notes every open owner entry without a title, `why`, `steps` or `answers` (`owner-entry-incomplete`, a
-note, never a failure; the release word and the entries derived from at-a-glance rows are left out), and
+note, never a failure; the entries derived from at-a-glance rows are left out), and
 `doctor --sweep` lists each one under `incomplete` with its line. The agent completing them writes the sub-items
 under the existing line (never re-wording it), then `context_state.py write --staged`. The package-update routine
 does this for every project it bumps to a release that adds fields (routines/package-updates.md).
@@ -1229,7 +1254,8 @@ release through `gh api` (both modes, for a GitHub repository; a local checkout 
 else the highest `v*` tag (git mode), else `state.json` → `last_release`, which only records what a closed roadmap
 wrote and is shown labelled: `v1.4.0 (roadmap, 2026-10-02)`. `--json` gives `last_release`, `last_release_date` and
 `last_release_source` (`release`, `tag` or `roadmap`). **Release drift:** when the forge's release is dated on or after
-the day the main roadmap's rows started `waiting: release` (the owner queue's release word) and they still wait, the
+the day the main roadmap's rows started `waiting: release` (`release_pending.since`; the `word` entry of a state.json
+before schema version 5) and they still wait, the
 last-release cell adds `drift: <IDs> wait for a release since <date>` and `--json` sets `release_drift` (`release`,
 `release_date`, `items`, `waiting_since`, `settle`): nobody ran `wt-roadmap.py released <tag>` after the deploy
 (§5.2). A version only a roadmap recorded never counts as drift.

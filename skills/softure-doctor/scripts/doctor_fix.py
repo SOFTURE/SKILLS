@@ -281,6 +281,7 @@ def plan_fixes(reader, root: str | None) -> dict:
             what = f"`{missing['target']}` marked ({note})"
         files[missing["path"]] = "\n".join(lines)
         edits.append({"code": "index-missing-file", "path": missing["path"], "line": missing["line"], "what": what})
+    _plan_owner_steps(reader, files, edits)
     _plan_state(reader, files, edits)
     return {"edits": edits, "skipped": skipped, "files": files}
 
@@ -297,6 +298,25 @@ def _plan_state(reader, files: dict[str, str], edits: list[dict]) -> None:
     if new != old:
         files[STATE_PATH] = new
         edits.append({"code": "state-stale", "path": STATE_PATH, "what": "regenerated after the edits above"})
+
+
+def _plan_owner_steps(reader, files: dict[str, str], edits: list[dict]) -> None:
+    """Open owner steps of a live roadmap that ask the same action become one entry listing the items (§12.1)."""
+    import doctor  # noqa: E402
+
+    from context_state import QUEUED_DIR, ROADMAP_PATH, merge_owner_steps
+
+    for path in [ROADMAP_PATH, *doctor._files(reader, QUEUED_DIR, r"^roadmap-.+\.md$")]:
+        text = files.get(path, reader.read(path))
+        if text is None:
+            continue
+        new, groups = merge_owner_steps(text)
+        if not groups:
+            continue
+        files[path] = new
+        for group in groups:
+            edits.append({"code": "owner-step-duplicate", "path": path, "line": group["line"],
+                          "what": f"merged \"{group['action']}\" for {', '.join(group['items']) or 'no item'}"})
 
 
 def _foundation_relative(path: str) -> str:

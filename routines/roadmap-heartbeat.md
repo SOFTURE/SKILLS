@@ -105,6 +105,12 @@ The routine exists only while work runs:
 
 - **Created** by the coordinator when a run starts (a coordinator without a scheduling tool starts one short setup
   thread for it, below). One heartbeat per project: list the scheduled tasks first and reuse or report an older one.
+- **Never created** while reports are off (`autonomy.reports.every: 0`): `wt_config.py --report-cron` prints
+  nothing, so there is no schedule. Create nothing and say so (a setup thread sends "reports are off, no routine"
+  to the coordinator and closes); the coordinator runs the heartbeat's duties on events instead (`AGENTS.md` →
+  Roadmap reports, "Reports off").
+- **Deleted** when the owner drops the reports while the work goes on: the coordinator deletes it, sets
+  `autonomy.reports.every: 0` through the normal change path and records it in memory, and the run continues.
 - **Deleted** when the roadmap is archived, on the owner's "stop" or "pause", or in issue mode once the queue has been
   idle for `autonomy.reports.idleHours` hours (default 24). A project with a standing issue queue may keep it by
   setting `idleHours: null`; its cadence stays `autonomy.reports.every`.
@@ -122,6 +128,8 @@ scheduled tasks creates it directly with the settings below; one that cannot sta
 Setup thread: create the SOFTURE roadmap heartbeat for <owner>/<repo>, as
 node_modules/@softure-ai/skills/routines/roadmap-heartbeat.md describes (read it first; from SOFTURE/SKILLS on
 GitHub if node_modules is missing). Coordinator session: <coordinator session id>.
+0. Run `wt_config.py --report-cron`. If it prints nothing, reports are off (`autonomy.reports.every: 0`): create
+   nothing, send "reports are off, no routine" to the coordinator's session and close this thread.
 1. List this account's scheduled tasks. If a heartbeat or roadmap report for this repository already exists, do
    not create a second: send its name and id to the coordinator's session.
 2. Otherwise create one scheduled task:

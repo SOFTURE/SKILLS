@@ -426,6 +426,13 @@ to a multiple of 60, because routines fire at most hourly: 60 → `0 * * * *`,
 120 → `0 */2 * * *`). It is one recurring job for the whole run, created at
 the first launch and deleted at M7 or on the owner's "stop"/"pause"; reports
 never re-arm the next one. An explicit `--status-every` still wins.
+With `every: 0` (`--report-cron` prints nothing) no job is created and the
+run goes on: the heartbeat's duties (startable set, go, fix thread for a red
+`<main>`, nudging stalled threads) run on every thread event and owner
+message instead. When the owner drops the reports mid-run (not "stop" or
+"pause"), delete the job, set `autonomy.reports.every: 0` through the normal
+change path, record it in memory and keep the run going (`AGENTS.md` →
+Roadmap reports).
 
 **No scheduling tool in this session** (a hosted project's main-chat
 session): start one setup thread with the brief in

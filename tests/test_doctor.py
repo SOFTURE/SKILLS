@@ -1069,7 +1069,9 @@ class StateTest(unittest.TestCase):
         self.assertIn(("decision", "PY-1"), kinds)
         self.assertNotIn(("decision", "BK-2"), kinds, "a ticked entry of an archived roadmap is not waiting")
         self.assertFalse(any("/archive/" in entry["source"] for entry in queue))
-        self.assertTrue(any(entry["kind"] == "word" and entry["text"].startswith("release: SR-4") for entry in queue))
+        self.assertFalse(any(entry["text"].startswith("release: ") for entry in queue), "a release is status")
+        self.assertEqual(self.state()["release_pending"],
+                         {"items": ["SR-4"], "since": "2026-11-09", "sources": ["context/foundation/roadmap.md"]})
         self.assertFalse(any(entry["source"].endswith("roadmap-payments.md") for entry in queue),
                          "a queued roadmap is listed in queued, not in owner_queue")
         self.assertFalse(any("Run the reindex" in entry["text"] for entry in queue), "ticked lines are not waiting")

@@ -77,6 +77,7 @@ Each problem is one line `FAIL <code> <path>: <what>`. Fix the file it names, ne
 | `carried-target-settled` | a carried row of a live roadmap (`carried (to <roadmap> <ID>, #N)`) whose target is done or dropped is mechanical (`--fix` writes `done (in <roadmap> <ID>, #N)` or `dropped (target <roadmap> <ID> dropped, #N)`); a target no roadmap holds: point the row at the item that took the work, or mark it dropped with the reason |
 | `carried-target-unknown` | a carried row of a live roadmap that names no item the tool can follow (no ID, or a roadmap that does not hold the row's ID): write `carried (to <roadmap> <ID>, #N)`, or `dropped (<reason>)` if nothing took the work |
 | `roadmap-item-shape` | a live roadmap (`roadmap.md` or a queued one) apps cannot read: give every `### <ID>: <title>` block its at-a-glance row, keep row statuses in the vocabulary (§5), give each block a title. A block `Status` that contradicts its row is mechanical (`--fix` copies the row's status) |
+| `owner-step-duplicate` | open owner steps of a live roadmap ask the same action, one entry per item. One owner action settles them all, so it is one entry listing the items: `- [ ] owner step: <action> (**XX-1**, **XX-2**)` (an `owner step (after release):` merges only with its like). Mechanical: `--fix` merges them, keeping the first entry's place and sub-items (WORKFLOW §12.1) |
 | `backlog-without-roadmap` | move live entries to a queued roadmap, then remove the folder |
 | `change-id-reused` | give the open change a unique id: rename its folder, its `change_id` and its roadmap row |
 | `index-missing-file` | a real link (a markdown link, or a cell that is only a path in a file column) points at a missing file: fix or drop the row; a path mentioned in a description cell never fails |
@@ -84,7 +85,7 @@ Each problem is one line `FAIL <code> <path>: <what>`. Fix the file it names, ne
 | `baseline-stale` | a baselined failure is fixed: `doctor.py --baseline` rewrites the file without it (commit it) |
 | `ci-doctor-trigger` | the workflow's `context-doctor` job misses pushes to `mainBranch`: give its `on:` `pull_request` and `push` with `branches: [<mainBranch>]`, drop any `paths`/`paths-ignore` filter and the job's `if:` (never baselined) |
 | `owner-entry-incomplete` | a note, not a failure: an open owner entry without a title, `why`, `steps` or `answers` (WORKFLOW §12.1.1), so an aggregator can only show it as a paragraph. `--sweep` lists each one under `incomplete`; complete them as below ("Complete the owner entries") |
-| `owner-entry-before-item` | a note, not a failure (autonomous mode only): an open owner entry names roadmap items that are not merged yet, so `state.json` lists it under `owner_queue_pending` (WORKFLOW §12.1). If the run can do the check after the deploy, move it into the item's done-when or plan and drop the entry; keep only a paid call, a secret or account, or a reserved taste call. Never hand-write the release word: the `done_code` rows derive it |
+| `owner-entry-before-item` | a note, not a failure (autonomous mode only): an open owner entry names roadmap items that are not merged yet, so `state.json` lists it under `owner_queue_pending` (WORKFLOW §12.1). If the run can do the check after the deploy, move it into the item's done-when or plan and drop the entry; keep only a paid call, a secret or account, or a reserved taste call. An `owner step (after release):` is never noted: it waits for the release by design. Never hand-write a release entry: the `done_code` rows are status (`release_pending`) |
 | `owner-entry-put-off` | a note, not a failure: an open `## Owner decisions and checks` entry that still carries `(later: #N)` (the settle shape before 0.37.0). Move the item to `roadmaps/roadmap-later.md` under a new ID and tick the entry `— later: #N → <new ID>` (WORKFLOW §8.6) |
 
 ## Mechanical repairs: `--fix`
@@ -112,6 +113,10 @@ mechanical:
   (`carried (XX-1, done <date>)`, `moved to XX-1`, `-> XX-1`, a bare ID) are followed and settled the same way; a
   carried row that names no item it can follow is left alone and the skip says what to write
   (`carried-target-unknown`).
+- open owner steps of a live roadmap that ask the same action (the same text, compared without case, spacing and a
+  closing period, and the same `(after release)` marker) become one entry listing the items, `- [ ] owner step:
+  <action> (**XX-1**, **XX-2**)`, in the first one's place with its sub-items; a one-line entry keeps every cited
+  archive file (`owner-step-duplicate`);
 - an item block of a live roadmap whose `- **Status:**` contradicts its at-a-glance row takes the row's status cell
   (the row is what scripts write; the block mirrors it).
 
@@ -237,6 +242,9 @@ script run creates it.
 - `owner_queue` reads only what is live (WORKFLOW §12.1): an unticked entry left in an archived roadmap
   is a failure to settle, not something that waits for the owner. An entry that names items not merged yet
   waits under `owner_queue_pending` (with `after`) and enters the queue, keeping its `id`, once they are.
+  An `owner step (after release):` waits there (`after_release`) until a release carries its items.
+- Rows merged and waiting for a release are status (`release_pending`), never an `owner_queue` entry: the owner
+  orders a release when a project has enough worth shipping, not item by item.
 - Cockpit issues (label `cockpit`, WORKFLOW §8.6) live on the forge, not in `state.json`;
   an aggregator reads both. The exception is a package bump's owner work, which the package-update
   routine records in `context/workflow.json` (`routines.packageUpdates`: holds with `owner`,
