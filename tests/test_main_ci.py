@@ -41,14 +41,15 @@ print(json.dumps(answers[path]))
 """
 
 
-def run(run_id: int, conclusion: str | None, status: str = "completed", attempt: int = 1, name: str = "ci") -> dict:
-    return {"id": run_id, "name": name, "workflow_id": name, "run_number": run_id, "status": status,
+def run(run_id: int, conclusion: str | None, status: str = "completed", attempt: int = 1, name: str = "ci",
+        event: str = "push") -> dict:
+    return {"id": run_id, "name": name, "workflow_id": name, "run_number": run_id, "status": status, "event": event,
             "conclusion": conclusion, "run_attempt": attempt, "html_url": f"https://github.com/acme/shop/runs/{run_id}"}
 
 
 class VerdictTest(unittest.TestCase):
     def read(self, runs: list[dict], attempts: dict | None = None) -> dict:
-        answers = {"repos/{owner}/{repo}/actions/runs?head_sha=abc1234&event=push&per_page=100":
+        answers = {"repos/{owner}/{repo}/actions/runs?head_sha=abc1234&per_page=100":
                    {"workflow_runs": runs}, **(attempts or {})}
         return main_ci.read("abc1234", api=answers.get)
 
@@ -76,6 +77,20 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(self.read([run(1, "cancelled")])["verdict"], "superseded")
         self.assertEqual(self.read([run(1, "cancelled"), run(2, "success", name="lint")])["verdict"], "green")
 
+    def test_a_dispatched_run_answers_for_a_commit_with_no_push_run(self) -> None:
+        """Issue #140: the roadmap sync's commit has only a `workflow_dispatch` run of context-doctor."""
+        doctor = {"name": "context-doctor", "event": "workflow_dispatch"}
+        self.assertEqual(self.read([run(1, "success", **doctor)])["verdict"], "green")
+        self.assertEqual(self.read([run(1, "failure", **doctor)])["verdict"], "red")
+        self.assertEqual(self.read([run(1, None, status="in_progress", **doctor)])["verdict"], "running")
+        # Other events (a pull request, a schedule) never answer for the main branch's commit.
+        self.assertEqual(self.read([run(1, "failure", event="schedule")])["verdict"], "none")
+
+    def test_cancelled_runs_next_to_green_ones_are_named(self) -> None:
+        result = self.read([run(1, "cancelled", name="context-doctor"), run(2, "success", name="roadmap-sync")])
+        self.assertEqual((result["verdict"], result["cancelled"]), ("green", ["context-doctor"]))
+        self.assertEqual(self.read([run(1, "success")])["cancelled"], [])
+
     def test_the_forge_out_of_reach_is_no_answer(self) -> None:
         self.assertIsNone(main_ci.read("abc1234", api=lambda path: None))
 
@@ -94,7 +109,7 @@ class MainCiCliTest(unittest.TestCase):
 
     def cli(self, runs: list[dict]) -> subprocess.CompletedProcess:
         with open(self.answers, "w", encoding="utf-8") as fh:
-            json.dump({"repos/{owner}/{repo}/actions/runs?head_sha=abc1234&event=push&per_page=100":
+            json.dump({"repos/{owner}/{repo}/actions/runs?head_sha=abc1234&per_page=100":
                        {"workflow_runs": runs}}, fh)
         return subprocess.run([sys.executable, os.path.join(WT_SCRIPTS, "wt-main-ci.py"), "abc1234"],
                               env={**os.environ, "SOFTURE_GH": self.gh, "FAKE_GH_ANSWERS": self.answers},
@@ -108,6 +123,10 @@ class MainCiCliTest(unittest.TestCase):
         self.assertEqual(red.returncode, 1)
         self.assertIn("https://github.com/acme/shop/runs/1", red.stdout)
         self.assertEqual(self.cli([run(1, None, status="queued")]).returncode, 75)
+        mixed = self.cli([run(1, "cancelled", name="context-doctor"), run(2, "success", name="roadmap-sync")])
+        self.assertEqual(mixed.returncode, 0)
+        self.assertIn("MAIN-CI  green  abc1234  (1 cancelled: context-doctor; a newer commit's run answers for them)",
+                      mixed.stdout)
 
     def test_no_forge_exits_2(self) -> None:
         out = subprocess.run([sys.executable, os.path.join(WT_SCRIPTS, "wt-main-ci.py"), "abc1234"],

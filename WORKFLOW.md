@@ -745,7 +745,8 @@ produced no merge SHA within 30 minutes.
 **The main branch's CI after a merge.** A pull request green at READY does not prove the merged result: the main
 branch's own run on the merge commit does. After `wt-roadmap.py done` the thread reads that run with
 `softure-worktree/scripts/wt-main-ci.py <merge SHA>` (`green`, `red`, `flaky`, `running`, `none`, `superseded`;
-read-only, through `gh`) until it finishes, and sends the verdict with the run link. `red` or `flaky` on its merge is
+read-only, through `gh`; it counts the runs a `push` or a `workflow_dispatch` started, since the roadmap sync's commit
+gets its `context-doctor` run by a dispatch; `none` means neither has started on that commit) until it finishes, and sends the verdict with the run link. `red` or `flaky` on its merge is
 the thread's to fix, as a new change, never the next item's. The heartbeat puts the verdict on `<main>`'s head into
 every report, and the coordinator starts a fix thread when it is red or flaky and nobody fixes it yet. A test that
 fails once and passes on a re-run (`flaky`) is a bug, never a timing failure: it is fixed like a red one. Nothing
