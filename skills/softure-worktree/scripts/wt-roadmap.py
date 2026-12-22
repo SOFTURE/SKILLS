@@ -132,14 +132,14 @@ READY_RE = re.compile(r"(\*{0,2})in_progress(\*{0,2}) \([^,;)]*, since [0-9-]+; 
 HANDOFF_RE = re.compile(r"^- \*\*(?P<key>[^*]+):\*\* ?(?P<value>.*)$")
 # The same keys written without bold (`- Status: …`), as hand-written handoffs often are. Only unindented lines and
 # only the handoff's own keys, so an owner field (`  - why: …`) or a wrapped value never reads as a key.
-PLAIN_HANDOFF_RE = re.compile(r"^- (?P<key>Status|Done|Owner check|Owner step|Before the next release): ?(?P<value>.*)$",
-                              re.IGNORECASE)
+PLAIN_HANDOFF_RE = re.compile(r"^- (?P<key>Status|Done|Owner check|Owner step \(after release\)|Owner step|"
+                              r"Before the next release): ?(?P<value>.*)$", re.IGNORECASE)
 # Owner fields under a handoff line (WORKFLOW §12.1): `  - title: …`, `  - why: …`, `  - steps:` with a numbered list,
 # `  - done: …`, `  - no: …`, `  - later: …`, `  - refs: …`, and the optional `kind`, `what`, `origin`.
 FIELD_ORDER = ("kind", "why", "what", "steps", "done", "yes", "no", "later", "refs", "origin")
 FIELD_RE = re.compile(r"^(?P<indent>\s+)[-*+]\s+(?P<key>title|" + "|".join(FIELD_ORDER) + r"):\s*(?P<value>.*)$",
                       re.IGNORECASE)
-FIELD_KEYS = ("owner check", "owner step", "before the next release")
+FIELD_KEYS = ("owner check", "owner step", "owner step (after release)", "before the next release")
 ROADMAP_ITEM_RE = re.compile(r"^roadmap_item:(.*)$", re.MULTILINE)
 ARCHIVED_RE = re.compile(r"^Archived [0-9-]+: (?P<outcome>.+?)\.?$")
 DONE_CODE_RE = re.compile(r"^done_code \((?:[0-9-]+; )?waiting: (?P<waiting>.+)\)$")
@@ -188,7 +188,8 @@ def roadmap_item_of(change_md: str) -> str | None:
 def read_handoff(repo: str, rev: str, change_id: str) -> dict:
     """Read the archived change folder of `change_id` at `rev` and its `## Roadmap handoff` section.
 
-    Returns {"archive", "status", "waiting", "outcome", "owner": [...], "steps": [...], "release": [...]}.
+    Returns {"archive", "status", "waiting", "outcome", "owner": [...], "steps": [...], "after_release": [...],
+    "release": [...]}; `after_release` holds the `Owner step (after release):` lines (WORKFLOW §4).
     Without a
     handoff section (an archive written before it existed) the outcome falls back to the
     `Archived <date>: <outcome>.` line under `## Notes`, the status to `done`.
@@ -201,7 +202,8 @@ def read_handoff(repo: str, rev: str, change_id: str) -> dict:
                  f"(run `done` only after the change's merge, which carries its archive commit)")
     text = git(repo, "show", f"{rev}:{hits[0]}/change.md")
     handoff = {"archive": hits[0][len("context/"):] + "/", "status": "done", "waiting": None,
-               "outcome": None, "owner": [], "steps": [], "release": [], "verified": None, "found": False,
+               "outcome": None, "owner": [], "steps": [], "after_release": [], "release": [], "verified": None,
+               "found": False,
                "fields": {}, "roadmap_item": roadmap_item_of(text)}
     section = None
     last: tuple[str, str] | None = None  # the owner line the next field lines belong to
@@ -234,7 +236,7 @@ def read_handoff(repo: str, rev: str, change_id: str) -> dict:
         if not match:
             continue
         handoff["found"] = True
-        key, value = match["key"].strip().lower(), match["value"].strip()
+        key, value = re.sub(r"\s+", " ", match["key"].strip().lower()), match["value"].strip()
         last, field = ((key, value) if key in FIELD_KEYS else None), None
         if key == "status":
             handoff["status_given"] = True
@@ -247,6 +249,8 @@ def read_handoff(repo: str, rev: str, change_id: str) -> dict:
             handoff["owner"].append(value)
         elif key == "owner step":
             handoff["steps"].append(value)
+        elif key == "owner step (after release)":
+            handoff["after_release"].append(value)
         elif key == "before the next release":
             handoff["release"].append(value)
     return handoff
@@ -492,6 +496,11 @@ def edit(text: str, mode: str, change_id: str, arg: str | None, repo_name: str,
             append_to_section(lines, "Owner decisions and checks",
                               owner_block(f"- [ ] **{rid}**: owner step: ", fields.get(("owner step", step)), step,
                                           f"{handoff['archive']}change.md"), ("Done", "Decisions (auto)"))
+        for step in handoff.get("after_release", []):
+            append_to_section(lines, "Owner decisions and checks",
+                              owner_block(f"- [ ] **{rid}**: owner step (after release): ",
+                                          fields.get(("owner step (after release)", step)), step,
+                                          f"{handoff['archive']}change.md"), ("Done", "Decisions (auto)"))
         if handoff.get("verified"):
             outcome = f"{outcome}; verified: {handoff['verified']}"
             tick_verified_checks(lines, rid, handoff["verified"])
@@ -511,6 +520,9 @@ def edit(text: str, mode: str, change_id: str, arg: str | None, repo_name: str,
                           ("Decisions (auto)",))
 
     out = "".join(lines)
+    if context_state is not None and mode in ("done", "done_code"):
+        # One owner action that several items need is one entry listing them (WORKFLOW §12.1).
+        out = context_state.merge_owner_steps(out)[0]
     return re.sub(r"(?m)^updated: .*$", f"updated: {today}", out, count=1)
 
 

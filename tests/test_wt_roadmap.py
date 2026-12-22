@@ -189,7 +189,8 @@ class RoadmapDoneTest(unittest.TestCase):
         self.assertIsNone(context_state.staleness(context_state.GitReader(self.repo, "HEAD")))
         state = json.loads(self.git("show", "HEAD:context/state.json"))
         self.assertEqual(state["active_roadmap"]["done"], 1)
-        self.assertTrue(any(entry["kind"] == "word" and "WK-8" in entry["text"] for entry in state["owner_queue"]))
+        self.assertEqual(state["release_pending"]["items"], ["WK-8"])
+        self.assertFalse(any("WK-8" in entry["text"] for entry in state["owner_queue"]), "a release is status")
         self.assertEqual(self.git("status", "--porcelain"), "")
 
     def test_cloud_mode_pushes_roadmap_and_state_to_origin(self) -> None:

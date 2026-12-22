@@ -71,9 +71,13 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
                                   short title, `why`, `steps` and `answers` in chatLanguage (WORKFLOW.md §12.1)
   owner-entry-before-item         (a note, not a failure; autonomous mode) an open owner check that names roadmap
                                   items not merged yet: state.json lists it under owner_queue_pending (WORKFLOW.md §12.1)
+  owner-step-duplicate            open owner steps of a live roadmap that ask the same action, one per item; one
+                                  action settles them all, so `--fix` merges them into one entry listing the items
+                                  (`owner step: <action> (**XX-1**, **XX-2**)`, WORKFLOW.md §12.1)
 
 `--fix` repairs what is mechanical (an archived change's status; an archived index row whose target
-moved or was deleted on purpose, found through git history; a dropped Progress item, normalised) and prints every edit; see doctor_fix.py. It is a dry run unless
+moved or was deleted on purpose, found through git history; a dropped Progress item, normalised; duplicate owner
+steps, merged) and prints every edit; see doctor_fix.py. It is a dry run unless
 `--write` is given, and it writes only under `context/`. `--sweep` lists every remaining failure with
 the evidence an agent needs to settle it from the repository alone, classed `evidence`, `superseded` (later
 work made it obsolete; the agent closes it) or `owner`; see doctor_sweep.py.
@@ -106,7 +110,7 @@ import ci_config  # noqa: E402
 import dependency_audit  # noqa: E402
 from context_state import (  # noqa: E402
     ARCHIVE_ROADMAPS_DIR, CHANGES_DIR, OWNER_SECTION, QUEUED_DIR, RELEASE_SECTION, ROADMAP_PATH, STATE_PATH,
-    TITLE_MAX, WORKFLOW_PATH, FsReader, build_state, carried_rows, carried_unknown_message, frontmatter, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
+    TITLE_MAX, WORKFLOW_PATH, FsReader, build_state, carried_rows, carried_unknown_message, frontmatter, merge_owner_steps, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
     read_workflow, sections, settled_carried_status,
     staleness,
 )
@@ -481,6 +485,24 @@ def check_roadmap_shape(reader) -> list[Finding]:
     return findings
 
 
+def check_owner_step_duplicates(reader) -> list[Finding]:
+    """`owner-step-duplicate`: open owner steps of one live roadmap that ask the same action (WORKFLOW §12.1).
+
+    One owner action settles every item that needs it, so it is one entry listing the items; `--fix` merges them.
+    """
+    findings: list[Finding] = []
+    for path in [ROADMAP_PATH, *_files(reader, QUEUED_DIR, r"^roadmap-.+\.md$")]:
+        text = reader.read(path)
+        if text is None:
+            continue
+        for group in merge_owner_steps(text)[1]:
+            findings.append(Finding("owner-step-duplicate", path,
+                                    f"line {group['line']}: the owner step \"{group['action']}\" is written once per "
+                                    f"item ({', '.join(group['items']) or 'no item'}); one action settles them all: "
+                                    "`doctor --fix --write` merges them into one entry listing the items"))
+    return findings
+
+
 def check_queued_and_backlog(reader) -> list[Finding]:
     findings: list[Finding] = []
     queued_slugs = set()
@@ -714,12 +736,12 @@ def missing_owner_fields(entry: dict) -> list[str]:
 def incomplete_owner_entries(reader) -> list[dict]:
     """Owner-queue entries an aggregator can only show as a paragraph: `missing_owner_fields` names what they lack.
 
-    The release word and the entries derived from at-a-glance rows are written by scripts and are left out. Each
+    The entries derived from at-a-glance rows are written by scripts and are left out. Each
     entry is the state.json entry plus `file` (its source file), `line` (0-based, None outside markdown) and `problem`.
     """
     out = []
     for entry in build_state(reader)["owner_queue"]:
-        if entry["kind"] == "word" or entry["source"].endswith("#At a glance"):
+        if entry["source"].endswith("#At a glance"):
             continue
         missing = missing_owner_fields(entry)
         if not missing:
@@ -762,6 +784,8 @@ def check_entries_before_items(reader) -> list[Finding]:
         return []
     by_file: dict[str, list[dict]] = {}
     for entry in state.get("owner_queue_pending") or []:
+        if entry.get("after_release"):
+            continue  # waits for the release by design: a follow-up only the owner can take
         by_file.setdefault(entry["source"].split("#", 1)[0], []).append(entry)
     findings = []
     for path, entries in by_file.items():
@@ -787,7 +811,7 @@ def run_checks(reader, root: str | None = None, baseline: bool = True, strict_st
     findings: list[Finding] = []
     for check in (check_main_roadmap, check_archived_changes, check_archived_roadmaps,
                   check_queued_and_backlog, check_carried_targets, check_reused_change_ids, check_roadmap_shape, check_indexes, check_ci,
-                  check_put_off_entries, check_incomplete_entries, check_entries_before_items, check_roadmap_sync):
+                  check_owner_step_duplicates, check_put_off_entries, check_incomplete_entries, check_entries_before_items, check_roadmap_sync):
         findings += check(reader)
     findings += check_state(reader, root, strict_state)
     return apply_baseline(reader, findings) if baseline else findings

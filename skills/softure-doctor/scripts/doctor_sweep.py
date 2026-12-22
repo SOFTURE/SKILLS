@@ -120,6 +120,7 @@ SETTLE_OWNER = {
                               "`dropped (<reason>)` if nothing took it",
     "roadmap-item-shape": "give every item block its at-a-glance row and a status from the vocabulary; a block "
                           "status that contradicts its row is mechanical: `doctor --fix --write`",
+    "owner-step-duplicate": "mechanical: `doctor --fix --write` merges the steps into one entry listing the items",
     "backlog-without-roadmap": "move live entries to a queued roadmap, then remove the folder",
     "change-id-reused": "give the open change a unique id: rename its folder, its `change_id` and its roadmap row",
     "state-missing": "`npx softure-skills state`, commit context/state.json",

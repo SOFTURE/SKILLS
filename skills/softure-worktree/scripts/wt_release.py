@@ -7,7 +7,8 @@ touching git; `wt-roadmap.py` builds the commit. What a release settles (WORKFLO
   tag's tree) loses the release part of its waiting text: `done` when nothing else waits, else `done_code` with the
   rest. Its item block follows, and its `## Done` line gets `released: <tag>` as the evidence;
 - open `## Owner decisions and checks` entries that name a release or a deploy, and open `## Before the next release`
-  steps, of a carried item (or of no item) are ticked `— done: <tag>`;
+  steps, of a carried item (or of no item) are ticked `— done: <tag>`; an `owner step (after release):` stays open:
+  the release is what makes it the owner's to take;
 - the live roadmap, once every row is `done` (or `dropped`) and its header orders "Archive roadmap: at the end", is
   closed: `## Summary` (merge SHA per row), the `Release:` line, moved to `foundation/archive/<date>-roadmap.md`;
 - every roadmap closed before its release (each archived one after the newest that records a release, without a
@@ -33,6 +34,8 @@ DONE_CODE_RE = re.compile(r"^done_code \((?P<date>[0-9-]+; )?waiting: (?P<waitin
 RELEASE_WORD_RE = re.compile(r"\b(releas\w*|deploy\w*)\b", re.IGNORECASE)
 OPEN_RE = re.compile(r"^- \[ \] (?P<text>.+?)\s*$")
 ITEM_REF_RE = re.compile(r"\*\*(?P<id>[A-Z]+-\d+)\*\*")
+# A step the owner takes only once the release is out (WORKFLOW §12.1): the release makes it actionable, never done.
+AFTER_RELEASE_RE = re.compile(r"owner step\s*\(after release\):", re.IGNORECASE)
 ARCHIVE_ORDER_RE = re.compile(r"Archive roadmap:\s*at the end", re.IGNORECASE)
 RELEASE_LINE_RE = re.compile(r"^(?:- )?\**Release:?\**:?\s*v?\d+\.\d+\.\d+")
 ARCHIVED_ROADMAP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-roadmap.*\.md$")
@@ -147,6 +150,8 @@ def settle_text(text: str, carried: set[str], tag: str) -> tuple[str, list[str]]
     for heading, needs_word in ((OWNER_SECTION, True), (RELEASE_SECTION, False)):
         for k in open_entries(lines, heading):
             entry = OPEN_RE.match(lines[k])["text"]
+            if AFTER_RELEASE_RE.search(entry):
+                continue
             # A structured entry (WORKFLOW §12.1.1) names the release in its title, `what:` or `steps:` lines; what an
             # answer starts (`done:`, `no:`, `later:`), its `why:` and its `refs:` never make it a release word.
             below, counted = [], True

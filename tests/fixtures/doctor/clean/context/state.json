@@ -1,5 +1,5 @@
 {
-  "schema_version": 4,
+  "schema_version": 5,
   "project": "Example clinic",
   "mode": "autonomous",
   "main_branch": "main",
@@ -94,14 +94,6 @@
       "text": "**PY-1**: pick the payment provider. Gates PY-1."
     },
     {
-      "id": "oq-7e8362c505",
-      "kind": "word",
-      "source": "context/foundation/roadmap.md#At a glance",
-      "item": null,
-      "since": "2026-11-09",
-      "text": "release: SR-4 merged and waiting for a release"
-    },
-    {
       "id": "oq-5f769a4bdd",
       "kind": "secret",
       "source": "context/foundation/roadmap.md#Owner decisions and checks",
@@ -127,6 +119,15 @@
     }
   ],
   "owner_queue_pending": [],
+  "release_pending": {
+    "items": [
+      "SR-4"
+    ],
+    "since": "2026-11-09",
+    "sources": [
+      "context/foundation/roadmap.md"
+    ]
+  },
   "last_release": {
     "version": "v1.4.0",
     "date": "2026-10-02",

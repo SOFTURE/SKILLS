@@ -320,8 +320,8 @@ Never ask. In place of each question:
 Owner entries in `--auto`: a check the run can do after the deploy (a probe, a free draft, a render check) goes
 into the item's outcome or done-when, never under `## Before the next release` or `## Owner decisions and checks`.
 Only the genuinely owner things become entries (a paid call, a secret or account, a taste call the owner reserved;
-`rules/AGENTS.md`, Operating mode: autonomous). Never write a "release / deploy the batch" step: the release word
-comes from the `done_code` rows. An entry that names an item waits outside the owner queue until that item is
+`rules/AGENTS.md`, Operating mode: autonomous). Never write a "release / deploy the batch" step: rows waiting for a
+release are status, derived from the `done_code` rows (`release_pending`). An entry that names an item waits outside the owner queue until that item is
 merged (WORKFLOW §12.1).
 
 Record each choice under `## Decisions (auto)` at the end of the file:

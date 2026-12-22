@@ -19,7 +19,9 @@ release is recorded, and the owner work of package bumps in `context/workflow.js
 holds with `owner`, `ownerSteps` without `confirmed`). An unticked entry left in any other archived roadmap is history to settle
 (the doctor's `archived-roadmap-open-checks`), never an owner-queue item. An entry that names items of its roadmap
 not merged yet waits under `owner_queue_pending` (with `after`) and enters the queue, keeping its `id`, once they are
-(`unbuilt_items`). The schema ships next to this script
+(`unbuilt_items`); an `owner step (after release):` waits there until its items are released (`unreleased_items`).
+Rows merged and waiting for a release are `release_pending`, status, never an owner-queue entry (`release_rows`).
+The schema ships next to this script
 (`../references/state.schema.json`). A reader needs this one file per repository instead of parsing
 the markdown.
 
@@ -53,7 +55,7 @@ import sys
 
 sys.dont_write_bytecode = True  # no __pycache__ inside the consumer's .claude/skills
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 STATE_PATH = "context/state.json"
 WORKFLOW_PATH = "context/workflow.json"
 ROADMAP_PATH = "context/foundation/roadmap.md"
@@ -65,7 +67,15 @@ VOLATILE_FIELDS = ("updated_at", "open_changes")
 # Owner-queue entries from these sources are refreshed like open_changes: a change branch edits them.
 VOLATILE_SOURCES = ("context/changes/",)
 HANDOFF_SECTION = "Roadmap handoff"
-HANDOFF_OWNER_RE = re.compile(r"^- (?:\*\*)?Owner (?P<what>step|check):(?:\*\*)?\s*(?P<text>.+)$")
+HANDOFF_OWNER_RE = re.compile(r"^- (?:\*\*)?Owner (?P<what>step|check)(?P<after>\s*\(after release\))?:(?:\*\*)?\s*"
+                              r"(?P<text>.+)$", re.IGNORECASE)
+# The marker of an owner step: `owner step:`, or `owner step (after release):` for a step the owner can only take once a
+# release carrying its items is out (WORKFLOW §12.1): it waits under owner_queue_pending until then.
+OWNER_STEP_RE = re.compile(r"owner step(?P<after>\s*\(after release\))?:", re.IGNORECASE)
+# The items one merged owner step serves, at the end of its first line: `(**XX-1**, **XX-2**)`.
+ITEM_TAIL_RE = re.compile(r"\s*\((?P<ids>\*\*[A-Z]+-\d+\*\*(?:\s*,\s*\*\*[A-Z]+-\d+\*\*)*)\)\s*$")
+# The archive files a one-line owner entry cites after its text: `. archive/<date>-<id>/change.md; archive/…`.
+ORIGIN_TAIL_RE = re.compile(r"\.?\s+(?P<paths>(?:[\w.-]+/)*[\w.-]+\.md(?:;\s*(?:[\w.-]+/)*[\w.-]+\.md)*)\s*$")
 
 ROW_RE = re.compile(r"^\|\s*\*\*(?P<id>[A-Z]+-\d+)\*\*\s*\|")
 ID_RE = re.compile(r"\b[A-Z]+-\d+\b")
@@ -237,17 +247,28 @@ def _merge_overrides(entries: dict[str, bool], rel: str, overrides: dict) -> Non
 
 
 def frontmatter(text: str) -> dict:
-    """The `key: value` lines of a leading `---` block; quotes stripped, `null` -> None."""
+    """The `key: value` lines of a leading `---` block; quotes stripped, `null` -> None.
+
+    An unquoted value wraps onto the indented lines under it (a YAML plain scalar): they are joined with single
+    spaces, so a long `trigger:` is read whole.
+    """
     match = re.match(r"^---\n(.*?)\n---", text or "", re.DOTALL)
     fields: dict = {}
     if not match:
         return fields
+    key = None  # the key whose unquoted value the next indented lines continue
     for line in match.group(1).splitlines():
+        if key is not None and line[:1].isspace() and line.strip() and not line.lstrip().startswith(("#", "- ")):
+            fields[key] = f"{fields[key]} {scalar_value(line)}".strip()
+            continue
+        key = None
         pair = re.match(r"^([A-Za-z_][\w-]*):(.*)$", line)
         if not pair:
             continue
         value = scalar_value(pair.group(2))
         fields[pair.group(1)] = None if value in ("", "null", "~") else value
+        if fields[pair.group(1)] is not None and not re.match(r"^\s*[\"'|>]", pair.group(2)):
+            key = pair.group(1)
     return fields
 
 
@@ -393,8 +414,8 @@ def _open_checkbox_text(line: str) -> str | None:
 def derived_title(head: str) -> str:
     """A first line without its `**<ID>**:` lead, an `owner step:` / `owner check:` label and a `(**<ID>**)` tail."""
     title = re.sub(r"^\s*" + ITEM_REF_RE.pattern + r"\s*:?\s*", "", head)
-    title = re.sub(r"^owner (?:step|check):\s*", "", title, flags=re.IGNORECASE)
-    return re.sub(r"\s*\(" + ITEM_REF_RE.pattern + r"\)\s*$", "", title).strip()
+    title = re.sub(r"^owner (?:step|check)(?:\s*\(after release\))?:\s*", "", title, flags=re.IGNORECASE)
+    return ITEM_TAIL_RE.sub("", title).strip()
 
 
 def parse_steps(value: str) -> list[str]:
@@ -488,6 +509,100 @@ def open_checkboxes(lines: list[str]) -> list[str]:
     return [block["text"] for block in open_owner_blocks(lines)]
 
 
+def _owner_step_parts(head: str) -> tuple[bool, str, list[str], list[str]] | None:
+    """(after release, action, item IDs, origins) of an open owner step's first line; None for any other entry.
+
+    The IDs are the `**<ID>**:` lead and a `(**<ID>**, …)` tail; the origins the archive files a one-line entry
+    cites after its text (`. archive/<date>-<id>/change.md`).
+    """
+    lead = re.match(r"^\s*" + ITEM_REF_RE.pattern + r"\s*:\s*", head)
+    rest = head[lead.end():] if lead else head
+    marker = re.match(r"^" + OWNER_STEP_RE.pattern + r"\s*", rest, re.IGNORECASE)
+    if not marker:
+        return None
+    action = rest[marker.end():]
+    origins: list[str] = []
+    origin = ORIGIN_TAIL_RE.search(action)
+    if origin:
+        origins = [path.strip() for path in origin.group("paths").split(";")]
+        action = action[:origin.start()]
+    ids = [lead.group("id")] if lead else []
+    tail = ITEM_TAIL_RE.search(action)
+    if tail:
+        ids += [match.group("id") for match in ITEM_REF_RE.finditer(tail.group("ids"))]
+        action = action[:tail.start()]
+    return bool(marker.group("after")), action.strip().rstrip(".").strip(), list(dict.fromkeys(ids)), origins
+
+
+def merge_owner_steps(text: str) -> tuple[str, list[dict]]:
+    """Merge the open owner steps of `## Owner decisions and checks` that ask the same action (WORKFLOW §12.1).
+
+    Several items that need one owner action (refresh the connector's tools after the release) each write their own
+    step; one action settles them all, so they become one entry that lists the items:
+    `- [ ] owner step: <action> (**XX-1**, **XX-2**)`. The same action means the same `after release` marker and the
+    same text, compared without case, spacing and a closing period. The merged entry keeps the first one's place and
+    sub-items (WORKFLOW §12.1.1); a one-line entry keeps every cited archive file after the item list. Returns (new
+    text, [{"action", "items", "line"}] per merged group, `line` 1-based in the old text); the same text when there
+    is nothing to merge. A re-run changes nothing.
+    """
+    lines = text.split("\n")
+    start = next((k for k, line in enumerate(lines) if line.rstrip() == f"## {OWNER_SECTION}"), None)
+    if start is None:
+        return text, []
+    end = next((k for k in range(start + 1, len(lines)) if lines[k].startswith("## ")), len(lines))
+    groups: dict[tuple[bool, str], list[dict]] = {}
+    k = start + 1
+    while k < end:
+        match = re.match(r"^- \[ \] (?P<head>.+)$", lines[k])
+        if not match:
+            k += 1
+            continue
+        stop = k + 1
+        while stop < end and lines[stop].strip() and lines[stop][:1].isspace():
+            stop += 1
+        parts = _owner_step_parts(match.group("head").rstrip())
+        if parts and parts[1]:
+            later, action, ids, origins = parts
+            key = (later, re.sub(r"\s+", " ", action).casefold())
+            groups.setdefault(key, []).append({"start": k, "stop": stop, "action": action, "ids": ids,
+                                               "origins": origins, "later": later})
+        k = stop
+    merged: list[dict] = []
+    replace: dict[int, list[str]] = {}
+    drop: set[int] = set()
+    for blocks in groups.values():
+        if len(blocks) < 2:
+            continue
+        first = blocks[0]
+        ids = list(dict.fromkeys(ident for block in blocks for ident in block["ids"]))
+        origins = list(dict.fromkeys(path for block in blocks for path in block["origins"]))
+        marker = "owner step (after release): " if first["later"] else "owner step: "
+        head = f"- [ ] {marker}{first['action']}"
+        if ids:
+            head += " (" + ", ".join(f"**{ident}**" for ident in ids) + ")"
+        structured = first["stop"] > first["start"] + 1
+        if origins and not structured:
+            head += ". " + "; ".join(origins)
+        replace[first["start"]] = [head, *lines[first["start"] + 1:first["stop"]]]
+        for block in blocks[1:]:
+            drop.update(range(block["start"], block["stop"]))
+        merged.append({"action": first["action"], "items": ids, "line": first["start"] + 1})
+    if not merged:
+        return text, []
+    stops = {block["start"]: block["stop"] for blocks in groups.values() for block in blocks}
+    result: list[str] = []
+    skip_until = -1
+    for index, line in enumerate(lines):
+        if index in drop or index < skip_until:
+            continue
+        if index in replace:
+            result.extend(replace[index])
+            skip_until = stops[index]
+            continue
+        result.append(line)
+    return "\n".join(result), merged
+
+
 def unbuilt_items(block: dict, statuses: dict[str, str], release: bool) -> list[str]:
     """The items of this roadmap an owner entry waits for: named and not yet `done` / `done_code` (WORKFLOW §12.1).
 
@@ -511,6 +626,33 @@ def unbuilt_items(block: dict, statuses: dict[str, str], release: bool) -> list[
     return waiting
 
 
+def unreleased_items(block: dict, statuses: dict[str, str]) -> list[str]:
+    """The items an `owner step (after release):` entry waits for: named and not yet released (WORKFLOW §12.1).
+
+    Such a step can only be taken once a release carrying its items is out, so it waits while any of them is still
+    open or `done_code` (merged, not released); `done` (released) and `dropped` / `carried` items no longer hold it.
+    """
+    named = " ".join([block["text"], block.get("what") or "", *(block.get("steps") or [])])
+    ids = list(dict.fromkeys(match.group("id") for match in ITEM_REF_RE.finditer(named)))
+    return [ident for ident in ids
+            if statuses.get(ident) is not None and statuses[ident] not in ("done", "dropped", "carried")]
+
+
+def after_release(text: str) -> bool:
+    """Whether an owner entry's first line is an `owner step (after release):` (WORKFLOW §12.1)."""
+    match = OWNER_STEP_RE.search(text)
+    return bool(match and match.group("after"))
+
+
+def _held(block: dict, kind: str, statuses: dict[str, str], release: bool) -> dict:
+    """`after` (and `after_release`) of an owner entry that is not for the owner yet; {} when it is."""
+    if after_release(block["text"]):
+        after = unreleased_items(block, statuses)
+        return {"after_release": True, **({"after": after} if after else {})}
+    after = unbuilt_items(block, statuses, release=release) if release or kind == "step" else []
+    return {"after": after} if after else {}
+
+
 def _kind(block: dict, default: str) -> str:
     """The kind of an owner entry: its `kind:` field, else `default`; a step that names a secret is a `secret`."""
     kind = block.get("kind") if block.get("kind") in ("step", "decision", "secret") else default
@@ -531,8 +673,9 @@ def _owner_entries(path: str, text: str, rows: list[dict], fallback_since: str,
 
     With `archived` (only the newest closed roadmap whose `## Summary` records no release yet), just its
     open `## Before the next release` steps count: the close comes before the release (WORKFLOW §5.2).
-    An entry that waits for items still to be built carries `after` (`unbuilt_items`): `build_state` lists it
-    under `owner_queue_pending`, not in the queue.
+    An entry that waits for items still to be built carries `after` (`unbuilt_items`), an `owner step (after
+    release):` one while its items are not released (`unreleased_items`): `build_state` lists it under
+    `owner_queue_pending`, not in the queue. Rows waiting for a release are status, not an entry (`release_rows`).
     """
     entries: list[dict] = []
     parts = sections(text)
@@ -543,41 +686,55 @@ def _owner_entries(path: str, text: str, rows: list[dict], fallback_since: str,
         ref = ITEM_REF_RE.search(line)
         item = ref.group("id") if ref else None
         named = " ".join([line, block.get("what") or "", *(block.get("steps") or [])])
-        kind = _kind(block, "step" if "owner step:" in named.lower() or re.search(r"\(Manual \d", named)
+        kind = _kind(block, "step" if OWNER_STEP_RE.search(named) or re.search(r"\(Manual \d", named)
                      else "decision")
         if item:
             ids_with_entry.add(item)
         entry = {"kind": kind, "source": f"{path}#{OWNER_SECTION}", "item": item,
                  "since": _date_in(line) or fallback_since, **_fields_of(block)}
-        after = unbuilt_items(block, statuses, release=False) if kind == "step" else []
-        entries.append({**entry, "after": after} if after else entry)
+        entries.append({**entry, **_held(block, kind, statuses, release=False)})
     for block in open_owner_blocks(parts.get(RELEASE_SECTION, [])):
         line = block["text"]
         ref = ITEM_REF_RE.search(line)
         entry = {"kind": _kind(block, "step"),
                  "source": f"{path}#{RELEASE_SECTION}", "item": ref.group("id") if ref else None,
                  "since": _date_in(line) or fallback_since, **_fields_of(block)}
-        after = unbuilt_items(block, statuses, release=True)
-        entries.append({**entry, "after": after} if after else entry)
-    waiting_release = []
+        entries.append({**entry, **_held(block, entry["kind"], statuses, release=True)})
     for row in ([] if archived else rows):
-        if row["status"] != "done_code":
+        waiting = _waiting(row)
+        if waiting is None or "release" in waiting.lower():
             continue
-        waiting = re.sub(r"^\d{4}-\d{2}-\d{2};\s*", "", row["detail"] or "")
-        waiting = re.sub(r"^waiting:\s*", "", waiting)
-        if "release" in waiting.lower():
-            waiting_release.append(row)
-        elif "owner" in waiting.lower() and row["id"] not in ids_with_entry:
+        if "owner" in waiting.lower() and row["id"] not in ids_with_entry:
             entries.append({"kind": "secret" if SECRET_RE.search(waiting) else "step",
                             "source": f"{path}#At a glance", "item": row["id"],
                             "since": row["since"] or fallback_since, "text": f"{row['id']}: {waiting}"})
-    if waiting_release:
-        ids = ", ".join(row["id"] for row in waiting_release)
-        dates = [row["since"] for row in waiting_release if row["since"]]
-        entries.append({"kind": "word", "source": f"{path}#At a glance", "item": None,
-                        "since": min(dates) if dates else fallback_since,
-                        "text": f"release: {ids} merged and waiting for a release"})
     return entries
+
+
+def _waiting(row: dict) -> str | None:
+    """What a `done_code` row waits for (`release`, `owner step: …`); None for any other row."""
+    if row["status"] != "done_code":
+        return None
+    waiting = re.sub(r"^\d{4}-\d{2}-\d{2};\s*", "", row["detail"] or "")
+    return re.sub(r"^waiting:\s*", "", waiting)
+
+
+def release_rows(rows: list[dict]) -> list[dict]:
+    """The `done_code (…; waiting: release)` rows of one roadmap: merged and waiting for a release (WORKFLOW §12.1)."""
+    return [row for row in rows if "release" in (_waiting(row) or "").lower()]
+
+
+def release_pending(found: list[tuple[str, dict]], fallback_since: str) -> dict | None:
+    """`release_pending` of state.json: the merged items that wait for a release, as status (WORKFLOW §12.1).
+
+    The owner orders a release when a project has enough worth shipping; it is never an entry to answer item by
+    item, so it is not in `owner_queue`. `found` is (roadmap path, row) for every live roadmap's waiting row.
+    """
+    if not found:
+        return None
+    dates = [row["since"] for _, row in found if row["since"]]
+    return {"items": [row["id"] for _, row in found], "since": min(dates) if dates else fallback_since,
+            "sources": list(dict.fromkeys(path for path, _ in found))}
 
 
 def _fields_of(block: dict) -> dict:
@@ -912,13 +1069,20 @@ def _handoff_entries(path: str, text: str, item: str | None, since: str) -> list
 
     def owner_line(line: str) -> str | None:
         match = HANDOFF_OWNER_RE.match(line.strip())
-        return f"owner {match.group('what')}: {match.group('text').strip()}" if match else None
+        if not match:
+            return None
+        after = " (after release)" if match.group("after") and match.group("what").lower() == "step" else ""
+        return f"owner {match.group('what').lower()}{after}: {match.group('text').strip()}"
 
     for block in list_blocks(sections(text).get(HANDOFF_SECTION, []), owner_line):
         fields = owner_fields(block["head"], block["fields"],
                               what=block["head"].split(": ", 1)[1] if block["fields"] else None)
-        entries.append({"kind": _kind(fields, "step"), "source": f"{path}#{HANDOFF_SECTION}", "item": item,
-                        "since": _date_in(fields["text"]) or since, **_fields_of(fields)})
+        entry = {"kind": _kind(fields, "step"), "source": f"{path}#{HANDOFF_SECTION}", "item": item,
+                 "since": _date_in(fields["text"]) or since, **_fields_of(fields)}
+        if after_release(fields["text"]):
+            # The change is not even merged: its after-release step waits for the release that will carry it.
+            entry.update({"after_release": True, "after": [item or path.split("/")[-2]]})
+        entries.append(entry)
     return entries
 
 
@@ -1000,6 +1164,7 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
     workflow = read_workflow(reader)
 
     owner_queue: list[dict] = []
+    waiting_release: list[tuple[str, dict]] = []
     active = None
     roadmap_text = reader.read(ROADMAP_PATH)
     rows_by_change: dict[str, dict] = {}
@@ -1021,6 +1186,7 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
                       for row in _counted(rows) if row["status"] not in DONE_STATUSES],
         }
         owner_queue += _owner_entries(ROADMAP_PATH, roadmap_text, rows, meta.get("updated") or today)
+        waiting_release += [(ROADMAP_PATH, row) for row in release_rows(rows)]
     elif roadmap_text is not None:
         # The idle placeholder is no active roadmap, but a project between roadmaps still has owner steps:
         # its open `## Owner decisions and checks` and `## Before the next release` entries stay in the queue.
@@ -1048,6 +1214,7 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
         # A queued roadmap waits for the owner's word by definition: it is listed in `queued`, never in owner_queue
         # (WORKFLOW §12.1). Only its own owner entries block work.
         owner_queue += _owner_entries(path, text, rows, meta.get("updated") or today)
+        waiting_release += [(path, row) for row in release_rows(rows)]
 
     for pending in pending_release_roadmaps(reader):
         text = reader.read(pending) or ""
@@ -1096,6 +1263,7 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
         "open_changes": open_changes,
         "owner_queue": owner_queue,
         "owner_queue_pending": owner_queue_pending,
+        "release_pending": release_pending(waiting_release, today),
         "last_release": _last_release(reader),
     }
     return state
@@ -1163,12 +1331,19 @@ def pin_project(root: str, staged: bool = False) -> str | None:
 
 
 def _start_order(text: str) -> str | None:
-    """A run-wide order about starting the roadmap (`> - Start: …`), when the header has one."""
+    """A run-wide order about starting the roadmap (`> - Start: …`), with the quoted lines it wraps onto, when the
+    header has one. The order ends at the next list item, an empty quoted line or the end of the quote."""
+    parts: list[str] | None = None
     for line in (text or "").splitlines():
-        match = re.match(r"^>\s*-\s*(Start[^:]*):\s*(.+)$", line, re.IGNORECASE)
-        if match:
-            return match.group(2).strip()
-    return None
+        if parts is None:
+            match = re.match(r"^>\s*-\s*(Start[^:]*):\s*(.+)$", line, re.IGNORECASE)
+            if match:
+                parts = [match.group(2).strip()]
+        elif re.match(r"^>\s+(?![-*+]\s)\S", line):
+            parts.append(line[1:].strip())
+        else:
+            break
+    return " ".join(parts) if parts else None
 
 
 def _entry_key(entry: dict) -> tuple:

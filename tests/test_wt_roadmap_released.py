@@ -123,7 +123,7 @@ class ReleasedTest(unittest.TestCase):
         self.assertEqual(files, ["context/foundation/roadmap.md", "context/state.json"])
         self.assertIsNone(context_state.staleness(context_state.GitReader(self.repo, "HEAD")))
         texts = [entry["text"] for entry in self.state()["owner_queue"]]
-        self.assertIn("release: WK-9 merged and waiting for a release", texts)
+        self.assertEqual(self.state()["release_pending"]["items"], ["WK-9"])
         self.assertFalse(any("WK-8" in text for text in texts), texts)
         self.assertEqual(self.git("status", "--porcelain"), "")
 
