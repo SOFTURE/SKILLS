@@ -24,12 +24,12 @@ backlog), §5.2 (closing a roadmap), §6 (Progress). Two scripts next to this fi
 
 | Command | Does |
 |---|---|
-| `python3 <S>/doctor.py [--json]` | every check; exit 1 on a failure. Same as `npx softure-skills doctor` |
+| `python3 <S>/doctor.py [--json]` | every check; exit 1 on a failure. Same as `npx --no softure-skills doctor` |
 | `python3 <S>/doctor.py --fix [--write]` | the mechanical repairs of history, printed edit by edit; a dry run unless `--write` |
 | `python3 <S>/doctor.py --sweep [--json]` | every remaining failure as a worklist entry with evidence pointers; read-only |
 | `python3 <S>/doctor.py --baseline` | last resort only: accept today's failures in `context/doctor-baseline.json`; it only shrinks |
-| `python3 <S>/doctor.py --protection [--json]` | asks the forge (`gh`, read-only) whether the main branch requires every pull-request CI job before a merge, administrators included (`FAIL main-checks-not-required` per gap); exit 75 when it cannot tell. Same as `npx softure-skills doctor --protection` |
-| `python3 <S>/doctor.py --audit [--json]` | asks the registry (`npm audit --audit-level=high`) for high or critical advisories in any dependency, not only `@softure-ai/*` (`FAIL dependency-advisory <lockfile>: <package> <severity> …; fix: <how>` per package); exit 75 when it cannot tell (no npm lockfile, the registry unreachable). Same as `npx softure-skills doctor --audit` |
+| `python3 <S>/doctor.py --protection [--json]` | asks the forge (`gh`, read-only) whether the main branch requires every pull-request CI job before a merge, administrators included (`FAIL main-checks-not-required` per gap); exit 75 when it cannot tell. Same as `npx --no softure-skills doctor --protection` |
+| `python3 <S>/doctor.py --audit [--json]` | asks the registry (`npm audit --audit-level=high`) for high or critical advisories in any dependency, not only `@softure-ai/*` (`FAIL dependency-advisory <lockfile>: <package> <severity> …; fix: <how>` per package); exit 75 when it cannot tell (no npm lockfile, the registry unreachable). Same as `npx --no softure-skills doctor --audit` |
 | `python3 <S>/context_state.py write` | regenerate `context/state.json` from the working tree |
 | `python3 <S>/context_state.py write --staged` | regenerate it from what is staged, and stage it (use right before a commit) |
 | `python3 <S>/context_state.py print` / `check` | show it / exit 1 when it is missing or stale |
@@ -38,7 +38,7 @@ backlog), §5.2 (closing a roadmap), §6 (Progress). Two scripts next to this fi
 
 ## When it runs
 
-- **CI of every adopting project**, documentation-only changes included: `npx softure-skills doctor` in a job
+- **CI of every adopting project**, documentation-only changes included: `npx --yes --package @softure-ai/skills@<version> softure-skills doctor` in a job
   named `context-doctor`, on `pull_request` and on `push` to the main branch, with no paths filter and no condition
   (the installer prints the workflow; WORKFLOW §12.2). The doctor fails with `ci-doctor-trigger` when that job misses
   pushes to `mainBranch` (no `push` trigger for it, a `paths`/`paths-ignore` filter, an `if:`): fix the workflow's
@@ -54,7 +54,7 @@ backlog), §5.2 (closing a roadmap), §6 (Progress). Two scripts next to this fi
 - **The package-update routine and `softure-code-review`:** `doctor --audit`. Every high or critical advisory is
   bumped (the routine) or a Critical finding (the review). It is not part of the default run or the
   `context-doctor` job: its answer depends on the registry, not on the commit. A project that wants it in CI adds a
-  job of its own (`npx softure-skills doctor --audit`).
+  job of its own (`npx --yes --package @softure-ai/skills@<version> softure-skills doctor --audit`).
 - **`softure-archive`** (on the main branch) and **`softure-roadmap`** (record, `--queue`, `--promote`,
   `--close`): `context_state.py write --staged` right before the commit, then `doctor.py`; each fixes
   what it owns and names the rest in its report.
@@ -84,6 +84,7 @@ Each problem is one line `FAIL <code> <path>: <what>`. Fix the file it names, ne
 | `state-missing` / `state-stale` | `context_state.py write`, commit `context/state.json` |
 | `baseline-stale` | a baselined failure is fixed: `doctor.py --baseline` rewrites the file without it (commit it) |
 | `ci-doctor-trigger` | the workflow's `context-doctor` job misses pushes to `mainBranch`: give its `on:` `pull_request` and `push` with `branches: [<mainBranch>]`, drop any `paths`/`paths-ignore` filter and the job's `if:` (never baselined) |
+| `workflow-shape` | a `workflow.json` key has the wrong shape: write `migrations` as `null` or `{ "dir": "<folder>", "pattern": "<regex>", "regenerate": "<script>" }` (a plain `"supabase/migrations"` becomes `{ "dir": "supabase/migrations" }`) |
 | `owner-entry-incomplete` | a note, not a failure: an open owner entry without a title, `why`, `steps` or `answers` (WORKFLOW §12.1.1), so an aggregator can only show it as a paragraph. `--sweep` lists each one under `incomplete`; complete them as below ("Complete the owner entries") |
 | `owner-entry-before-item` | a note, not a failure (autonomous mode only): an open owner entry names roadmap items that are not merged yet, so `state.json` lists it under `owner_queue_pending` (WORKFLOW §12.1). If the run can do the check after the deploy, move it into the item's done-when or plan and drop the entry; keep only a paid call, a secret or account, or a reserved taste call. An `owner step (after release):` is never noted: it waits for the release by design. Never hand-write a release entry: the `done_code` rows are status (`release_pending`) |
 | `owner-entry-put-off` | a note, not a failure: an open `## Owner decisions and checks` entry that still carries `(later: #N)` (the settle shape before 0.37.0). Move the item to `roadmaps/roadmap-later.md` under a new ID and tick the entry `— later: #N → <new ID>` (WORKFLOW §8.6) |

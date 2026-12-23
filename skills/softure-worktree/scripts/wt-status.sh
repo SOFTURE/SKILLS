@@ -14,8 +14,8 @@ CFG() { python3 "$SCRIPTS/wt_config.py" "$@"; }
 SHOW_FILES=0
 [ "${1:-}" = "--files" ] && SHOW_FILES=1
 
-MAIN="$(CFG --root)"
-MAIN_BRANCH="$(CFG mainBranch)"
+MAIN="$(CFG --root)" || exit 1
+MAIN_BRANCH="$(CFG mainBranch)" || exit 1  # a workflow.json key with the wrong shape stops here, naming the key
 MIG_DIR="$(CFG migrations.dir)"
 MIG_PATTERN="$(CFG migrations.pattern)"
 [ -n "$MIG_PATTERN" ] || MIG_PATTERN='^[0-9]+_.*'

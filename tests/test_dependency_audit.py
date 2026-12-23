@@ -185,7 +185,7 @@ class InstructionsTest(unittest.TestCase):
     def test_package_updates_audit_every_dependency_and_bump_what_it_finds(self) -> None:
         routine = self.read("routines/package-updates.md")
         self.assertIn("### 3. Audit every dependency", routine)
-        self.assertIn("npx softure-skills doctor --audit", routine)
+        self.assertIn("npx --no softure-skills doctor --audit", routine)
         self.assertIn("bump the affected package to the lowest fixed version", routine)
         self.assertIn("file a follow-up issue in the project's repository", routine)
         self.assertIn("Advisories: ", routine[routine.index("### 8. Report"):])
@@ -193,11 +193,11 @@ class InstructionsTest(unittest.TestCase):
     def test_code_review_grades_every_high_advisory_critical(self) -> None:
         review = self.read("skills/softure-code-review/SKILL.md")
         self.assertIn("**Dependencies**", review)
-        self.assertIn("npx softure-skills doctor --audit", review)
+        self.assertIn("npx --no softure-skills doctor --audit", review)
         self.assertIn("at `high` or `critical` is a **Critical** finding", review)
 
     def test_workflow_and_doctor_skill_document_the_audit(self) -> None:
-        self.assertIn("**Dependency advisories.** `npx softure-skills doctor --audit`", self.read("WORKFLOW.md"))
+        self.assertIn("**Dependency advisories.** `npx --no softure-skills doctor --audit`", self.read("WORKFLOW.md"))
         self.assertIn("doctor.py --audit [--json]", self.read("skills/softure-doctor/SKILL.md"))
 
 

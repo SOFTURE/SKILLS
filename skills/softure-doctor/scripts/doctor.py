@@ -12,7 +12,7 @@
     doctor.py --audit [--json]            asks the registry through `npm audit` for high or critical advisories in
                                           any dependency (`dependency-advisory`); exit 75 when it cannot tell;
                                           see dependency_audit.py
-    npx softure-skills doctor [...]      (the same, from the installed package)
+    npx --no softure-skills doctor [...]      (the same, from the installed package)
 
 Adopting projects run it in a CI job named `context-doctor`, documentation-only changes included (that is where the
 drift happens). In GitHub Actions it also writes the failure codes as annotations of that check run (the first one,
@@ -89,7 +89,7 @@ entries and never adds one. State findings are never baselined. The recommended 
 
 A project that has never written `context/state.json` (it adopted the package before the file existed)
 gets a note, not a failure: the first run of `wt-roadmap.py`, `softure-archive` or `softure-roadmap`
-creates it. Fix a stale or missing file with `npx softure-skills state` (or
+creates it. Fix a stale or missing file with `npx --no softure-skills state` (or
 `python3 .claude/skills/softure-doctor/scripts/context_state.py write`) and commit it.
 
 Piped into a reader that stops early (`doctor --sweep | head`), it ends quietly with exit 141, no traceback.
@@ -661,8 +661,36 @@ def check_roadmap_sync(reader) -> list[Finding]:
         if SYNC_COMMAND_RE.search(text):
             return check_sync_push(reader, path, text)
     return [Finding("roadmap-sync-missing", ".github/workflows",
-                    'worktree.cloudState is "action" but no workflow runs `npx softure-skills roadmap-sync --push` '
+                    'worktree.cloudState is "action" but no workflow runs `npx --yes --package @softure-ai/skills@<version> softure-skills roadmap-sync --push` '
                     "on pushes to the main branch; add the one the installer prints (WORKFLOW.md §2)")]
+
+
+MIGRATIONS_SHAPE = '`null` or { "dir": "<folder>", "pattern": "<regex>", "regenerate": "<script>" }'
+
+
+def check_workflow_shape(reader) -> list[Finding]:
+    """Keys of workflow.json that scripts read with a fixed shape: a wrong one crashes them or turns checks off."""
+    raw = reader.read("context/workflow.json")
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return [Finding("workflow-shape", "context/workflow.json", f"not valid JSON ({exc})")]
+    if not isinstance(data, dict):
+        return [Finding("workflow-shape", "context/workflow.json", "must hold a JSON object")]
+    migrations = data.get("migrations")
+    problems = []
+    if migrations is not None and not isinstance(migrations, dict):
+        problems.append(f"`migrations` is {json.dumps(migrations)}")
+    elif isinstance(migrations, dict):
+        if not isinstance(migrations.get("dir"), str) or not migrations["dir"].strip():
+            problems.append("`migrations.dir` is not a non-empty string")
+        problems += [f"`migrations.{key}` is not a string or null" for key in ("pattern", "regenerate")
+                     if migrations.get(key) is not None and not isinstance(migrations[key], str)]
+    return [Finding("workflow-shape", "context/workflow.json",
+                    f"{problem}; expected {MIGRATIONS_SHAPE} (WORKFLOW.md §2). Until it is fixed wt-merge-check "
+                    "stops and wt-status cannot run") for problem in problems]
 
 
 def check_state(reader, root: str | None, strict: bool = False) -> list[Finding]:
@@ -674,7 +702,7 @@ def check_state(reader, root: str | None, strict: bool = False) -> list[Finding]
     if problem == "missing":
         if ever_written(root):
             return [Finding("state-missing", STATE_PATH,
-                            "missing, but git history holds it: regenerate it (`npx softure-skills state`) and commit")]
+                            "missing, but git history holds it: regenerate it (`npx --no softure-skills state`) and commit")]
         return [Finding("state-missing", STATE_PATH,
                         "not written yet; the next wt-roadmap.py, softure-archive or softure-roadmap run creates it",
                         severity="note")]
@@ -683,7 +711,7 @@ def check_state(reader, root: str | None, strict: bool = False) -> list[Finding]
                         f"{problem}; the roadmap-sync workflow regenerates it on the main branch after the merge",
                         severity="note")]
     return [Finding("state-stale", STATE_PATH,
-                    f"{problem}; regenerate it (`npx softure-skills state`) and commit")]
+                    f"{problem}; regenerate it (`npx --no softure-skills state`) and commit")]
 
 
 def check_ci(reader) -> list[Finding]:
@@ -811,7 +839,8 @@ def run_checks(reader, root: str | None = None, baseline: bool = True, strict_st
     findings: list[Finding] = []
     for check in (check_main_roadmap, check_archived_changes, check_archived_roadmaps,
                   check_queued_and_backlog, check_carried_targets, check_reused_change_ids, check_roadmap_shape, check_indexes, check_ci,
-                  check_owner_step_duplicates, check_put_off_entries, check_incomplete_entries, check_entries_before_items, check_roadmap_sync):
+                  check_owner_step_duplicates, check_put_off_entries, check_incomplete_entries, check_entries_before_items, check_roadmap_sync,
+                  check_workflow_shape):
         findings += check(reader)
     findings += check_state(reader, root, strict_state)
     return apply_baseline(reader, findings) if baseline else findings

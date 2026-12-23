@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -716,6 +717,15 @@ class RoadmapSyncTest(unittest.TestCase):
         self.assertIn("contents: write", result.stdout)
         self.assertIn("/dispatches", result.stdout)
         self.assertNotIn("ROADMAP_SYNC_DEPLOY_KEY", result.stdout)
+
+    def test_installer_pins_the_actions_of_the_printed_workflows_to_a_commit_sha(self) -> None:
+        """The sync job holds a token that can push to the main branch: a movable tag must not run with it."""
+        self.setup_main(workflow=False)
+        result = self.run_installer()
+        uses = re.findall(r"uses: (\S+)", result.stdout)
+        self.assertTrue(uses, result.stdout)
+        for action in uses:
+            self.assertRegex(action, r"^[\w.-]+/[\w.-]+@[0-9a-f]{40}$")
 
 
 if __name__ == "__main__":

@@ -50,7 +50,8 @@ or languages.
                                     // Code, comments, commits and docs are always English (rules/AGENTS.md → Language)
   "chatLanguage": "pl",             // language of every message to the owner: chat, questions, thread results, reports;
                                     // default: `language`. softure-init always writes it
-  "timezone": "Europe/Warsaw",      // optional IANA zone for every time shown in reports; default: the machine's zone
+  "timezone": "Europe/Warsaw",      // optional IANA zone for every time shown in reports and for the release date that
+                                    // `wt-roadmap.py released` records; default: the machine's zone
   "mainBranch": "master",
   "gates": {                        // run before every implementation commit; all must pass
     "typecheck": "npx tsc --noEmit",
@@ -68,7 +69,8 @@ or languages.
                                     // whose header orders "Release: at the end" gets no separate run at M7 and closes
                                     // without waiting for the release (§5.2)
   },
-  "migrations": {                   // optional: lets orchestrators detect collisions between parallel changes
+  "migrations": {                   // optional: lets orchestrators detect collisions between parallel changes;
+                                    // null or this object, never a bare string (the doctor fails with workflow-shape)
     "dir": "drizzle",
     "pattern": "^[0-9]{4}_.*\\.sql$",
     "regenerate": "npm run db:generate"
@@ -80,7 +82,7 @@ or languages.
                                     // at once (default; branches never edit roadmap.md, so merging <main> in never conflicts
                                     // on it); "branch" commits them on the session branch only, <main> changes only by the merge;
                                     // "action": no session writes roadmap.md or context/state.json; the `roadmap-sync` workflow
-                                    // (`npx softure-skills roadmap-sync --push` on every push to <main>, one run at a time)
+                                    // (`npx --yes --package @softure-ai/skills@<version> softure-skills roadmap-sync --push` on every push to <main>, one run at a time)
                                     // marks each merged item done from its archived handoff (rows of the active roadmap and of
                                     // every queued foundation/roadmaps/roadmap-<name>.md, each in its own file) and
                                     // regenerates the state on <main>,
@@ -193,7 +195,7 @@ pushes with a write deploy key and the ruleset lists "Deploy keys" as a bypass a
 fails while the workflow does not read the key). Stages are then not
 visible on `<main>` between the claim and the merge: the coordinator's thread list carries them. Run CI on pull requests, on the main branch or on demand, skip
 the gates for changes that touch only documents, and cancel superseded runs (`concurrency`). The one step that
-does run on documentation-only changes is `npx softure-skills doctor` (§12): it takes seconds and checks exactly
+does run on documentation-only changes is `npx --yes --package @softure-ai/skills@<version> softure-skills doctor` (§12): it takes seconds and checks exactly
 the files those changes edit.
 
 ## 3. Artifacts
@@ -620,7 +622,7 @@ started by the harness outside the checkout, gets one pointer to them in the pro
 skills rely on.
 
 **Switching mode** (only on the owner's explicit word): set `mode` in `context/workflow.json`, re-run
-the installer (`npx softure-skills`, or `npm install`) so the `AGENTS.md` block follows, and commit both
+the installer (`npx --no softure-skills`, or `npm install`) so the `AGENTS.md` block follows, and commit both
 as `docs(rules): switch to <mode> mode`.
 
 **Precedence:** an explicit instruction of the owner in the conversation beats `mode` for that one
@@ -751,7 +753,7 @@ the thread's to fix, as a new change, never the next item's. The heartbeat puts 
 every report, and the coordinator starts a fix thread when it is red or flaky and nobody fixes it yet. A test that
 fails once and passes on a re-run (`flaky`) is a bug, never a timing failure: it is fixed like a red one. Nothing
 merges past a red check either: the main branch requires every pull-request CI job as a status check, administrators
-included, and `npx softure-skills doctor --protection` (§12.2) names what is missing.
+included, and `npx --no softure-skills doctor --protection` (§12.2) names what is missing.
 
 **Startable set.** On every merge result and every report the coordinator recomputes, from
 `roadmap.md` on `origin/<main>`, every item that is not done, has no thread and has all prerequisites
@@ -935,7 +937,7 @@ Written **only by scripts**, never by hand, always in the same commit as the mar
 | `softure-roadmap` | record, `--revise`, `--queue`, `--promote`, `--close`, before its commit |
 
 The skills run `python3 .claude/skills/softure-doctor/scripts/context_state.py write --staged`: it reads what is
-staged (so nobody's uncommitted edits leak in) and stages the result. By hand: `npx softure-skills state`.
+staged (so nobody's uncommitted edits leak in) and stages the result. By hand: `npx --no softure-skills state`.
 A project without the file gets it from the first of these runs; nothing has to be migrated.
 
 `project` falls back to the repository name, and that name's letter case is the clone's (`owner/REPO` and
@@ -1104,7 +1106,7 @@ its own `change.md` without touching `state.json`, and stays green.
 
 ### 12.2 `softure-doctor`
 
-`npx softure-skills doctor` (or `python3 .claude/skills/softure-doctor/scripts/doctor.py`) exits non-zero on:
+`npx --no softure-skills doctor` (or `python3 .claude/skills/softure-doctor/scripts/doctor.py`) exits non-zero on:
 
 | Code | Drift |
 | --- | --- |
@@ -1126,8 +1128,9 @@ its own `change.md` without touching `state.json`, and stays green.
 | `state-stale` | `context/state.json` does not match the markdown |
 | `baseline-stale` | `context/doctor-baseline.json` lists a failure that no longer occurs (remove it), or is unreadable |
 | `ci-doctor-trigger` | a workflow's `context-doctor` job does not run on every push to `mainBranch` (no `push` trigger for it, a `paths`/`paths-ignore` filter, an `if:` on the job), so the main branch's head has no check run; never baselined |
+| `workflow-shape` | `context/workflow.json` is not a JSON object, or a key the scripts read has the wrong shape: `migrations` must be `null` or `{ "dir", "pattern", "regenerate" }` with a non-empty `dir` (a plain string stops `wt-merge-check` and `wt-status`) |
 
-**Required checks.** `npx softure-skills doctor --protection` asks the forge, read-only through `gh`, whether a pull
+**Required checks.** `npx --no softure-skills doctor --protection` asks the forge, read-only through `gh`, whether a pull
 request can merge into `mainBranch` with a failing check. Every job of a workflow that runs on `pull_request` must be
 a required status check (classic branch protection or a ruleset; a matrix job's `<name> (<values>)` checks count), and
 nobody may bypass them: classic protection with "include administrators" on, a ruleset with an empty bypass list.
@@ -1136,7 +1139,7 @@ token without admin on the repository, which reading classic protection needs). 
 token cannot read branch protection: `softure-init` runs it and lists each gap as an owner step, and it runs again
 whenever a red check reached the main branch through a merge.
 
-**Dependency advisories.** `npx softure-skills doctor --audit` runs `npm audit --audit-level=high` in the project and
+**Dependency advisories.** `npx --no softure-skills doctor --audit` runs `npm audit --audit-level=high` in the project and
 prints `FAIL dependency-advisory <lockfile>: <package> <severity> (<range>, direct | through …): <title> <url>; fix:
 <how>` for every package with a high or critical advisory, whatever the package: a framework or third-party dependency
 counts as much as a SOFTURE one (exit 1); `low` and `moderate` are counted, never a failure; exit 75 when it cannot
@@ -1144,7 +1147,7 @@ tell (no npm lockfile, another package manager's lockfile, the registry unreacha
 registry, not on the commit, so it is not part of the default run or the `context-doctor` job: the package-update
 routine runs it every night and bumps what it finds (§13), and `softure-code-review` grades every finding Critical.
 
-**Mechanical repairs.** `npx softure-skills doctor --fix` prints the edits that need no judgement, and the failures
+**Mechanical repairs.** `npx --no softure-skills doctor --fix` prints the edits that need no judgement, and the failures
 left after them; `--fix --write` applies them, only under `context/`, and a second run changes nothing:
 
 - an archived change's `status` becomes `archived`; the old value is kept as `legacy_status` in its front matter;
@@ -1163,7 +1166,7 @@ left after them; `--fix --write` applies them, only under `context/`, and a seco
 A row whose move or deletion the history does not show, and a live index, are left alone and named. A shallow clone
 works on the commits it holds and names what lies past its edge. Everything else is a judgement case.
 
-**Judgement cases: the sweep.** `npx softure-skills doctor --sweep [--json]` (read-only) lists every remaining failure
+**Judgement cases: the sweep.** `npx --no softure-skills doctor --sweep [--json]` (read-only) lists every remaining failure
 as one worklist entry per thing to settle (an unticked Progress item, a `## Summary` placeholder, an open row, an open
 owner check), with `path`, `line`, the exact `text`, and evidence pointers found in the repository alone: for unticked
 Progress items the commits that touched the phase's files after the plan's date (and the SHA the phase's ticked items
@@ -1224,23 +1227,35 @@ jobs:
   context-doctor:  # keep this name: readers look for the check run "context-doctor"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: npx --yes --package @softure-ai/skills@<version> softure-skills doctor
         env:
           npm_config_ignore_scripts: "true"  # run the doctor only, no install into the checkout
-``` `softure-archive` and `softure-roadmap --close` run it before their commit
-and fix what they own.
+```
+
+`softure-archive` and `softure-roadmap --close` run the doctor before their commit and fix what they own.
+
+Actions are pinned to a full commit SHA with the release tag as a comment, in this job, in the `roadmap-sync`
+workflow the installer prints (it holds a token that can push to `mainBranch`) and, as a rule, in the project's own
+workflows: a tag can be moved, a commit cannot. The package-update routine keeps the pins current.
 
 ### 12.3 Portfolio: many projects at once
 
-`npx softure-skills portfolio` reads the state of several projects and writes nothing anywhere (a remote is read
+`softure-skills portfolio` reads the state of several projects and writes nothing anywhere (a remote is read
 through a shallow, sparse clone into a temporary folder; a local checkout at `origin/<mainBranch>` without a fetch).
+It is usually run outside any one project, so it is always started from the scoped package, pinned to a version
+(`npx` with only the bin name, outside a project that has the package installed, would fetch an unscoped
+package of that name from the registry, which anyone could publish):
 
 ```bash
-npx softure-skills portfolio acme/shop ~/code/api      # or list them in ~/.config/softure/portfolio.json
-npx softure-skills portfolio --owner                   # only the owner queue, oldest first
-npx softure-skills portfolio --json                    # the same data for another tool
+P="npx --yes --package @softure-ai/skills@<version> softure-skills"
+$P portfolio acme/shop ~/code/api      # or list them in ~/.config/softure/portfolio.json
+$P portfolio --owner                   # only the owner queue, oldest first
+$P portfolio --json                    # the same data for another tool
 ```
+
+Inside an adopting project the docs write `npx --no softure-skills …`: `--no` makes `npx` fail when the package is
+not installed (run `npm ci` first) instead of fetching anything from the registry.
 
 The config file lives outside every project (`--config <file>`, `$SOFTURE_PORTFOLIO`, default
 `~/.config/softure/portfolio.json`): `{ "projects": [ { "name": "shop", "repo": "acme/shop", "branch": "main" } ] }`,
@@ -1268,12 +1283,12 @@ status values, archive indexes that link moved files, unticked Progress items an
 long ago. The history is put right, not hidden. One pass per repository, in this order:
 
 0. **Name the project once.** Set `project` in `context/workflow.json` (the name the project calls itself), or let
-   `npx softure-skills state` pin the repository name there, and commit it. Without it `state.json` → `project`
+   `npx --no softure-skills state` pin the repository name there, and commit it. Without it `state.json` → `project`
    depends on how each checkout was cloned (§12.1).
 
-1. **Mechanical fixes.** Update the package, then `npx softure-skills doctor --fix` (review the printed edits) and
-   `npx softure-skills doctor --fix --write`. Commit: `docs(context): mechanical history fixes (doctor --fix)`.
-2. **The sweep, worked by an agent.** `npx softure-skills doctor --sweep --json`, settled entry by entry as the
+1. **Mechanical fixes.** Update the package, then `npx --no softure-skills doctor --fix` (review the printed edits) and
+   `npx --no softure-skills doctor --fix --write`. Commit: `docs(context): mechanical history fixes (doctor --fix)`.
+2. **The sweep, worked by an agent.** `npx --no softure-skills doctor --sweep --json`, settled entry by entry as the
    `softure-doctor` skill describes ("Sweep history to zero"): every tick, SHA, status and obsolete mark carries its
    evidence (commit, release, file), never without. Regenerate the state, re-run the doctor until it exits 0, and land it
    as one change: `docs(context): settle history to zero`.
@@ -1281,7 +1296,7 @@ long ago. The history is put right, not hidden. One pass per repository, in this
    a step outside the repository that nothing shows done) was carried to the live roadmap's `## Owner decisions and checks` or a `cockpit` issue; the
    agent's report lists it once, short: `ID | what the owner decides or does | where it lives now`. Nothing else
    waits, so `portfolio --owner` shows only these and the live roadmaps' entries.
-4. **The CI job at zero.** Once `npx softure-skills doctor` exits 0 on the main branch, add the `context-doctor` job
+4. **The CI job at zero.** Once `npx --no softure-skills doctor` exits 0 on the main branch, add the `context-doctor` job
    (§12.2), or rename the job that already runs the doctor to `context-doctor`. Its workflow runs on `pull_request`
    and on `push` to the main branch, with no paths filter, and the job has no condition:
 
