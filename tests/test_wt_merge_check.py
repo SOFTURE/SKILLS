@@ -155,5 +155,20 @@ class MergeCheckTest(unittest.TestCase):
         self.assertIn("remergeMain", result.stderr)
 
 
+    def test_a_string_in_migrations_fails_with_one_line_naming_the_key(self) -> None:
+        self.write("feature.txt", "new\n")
+        self.commit("change: feature")
+        self.write("context/workflow.json", json.dumps({"mainBranch": "main", "migrations": "supabase/migrations"}))
+        self.write(".git/info/exclude", "context/\n")
+        env = {**os.environ, **GIT_ENV}
+        for script in (SCRIPT, os.path.join(os.path.dirname(SCRIPT), "wt-status.sh")):
+            command = [sys.executable, script, "--base", "main", "--no-fetch"] if script == SCRIPT else ["bash", script]
+            result = subprocess.run(command, cwd=self.repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, script)
+            self.assertNotIn("Traceback", result.stderr, script)
+            self.assertIn("`migrations` is \"supabase/migrations\"", result.stderr, script)
+            self.assertNotIn("not configured", result.stdout, script)
+
+
 if __name__ == "__main__":
     unittest.main()

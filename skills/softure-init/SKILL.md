@@ -116,7 +116,7 @@ start any work: no change, PRD or roadmap is created here.
    until a session confirms the pointer is present: a re-run of init in an autonomous project lists
    it again unless the owner confirmed it, and every hosted thread checks it at session start
    (`softure-worktree` → Cloud session), so nothing later assumes the paste happened.
-   With a GitHub remote, also run `npx softure-skills doctor --protection` (read-only, through `gh`):
+   With a GitHub remote, also run `npx --no softure-skills doctor --protection` (read-only, through `gh`):
    every `FAIL main-checks-not-required` line (the main branch requires no status checks, misses a
    pull-request job, or lets administrators bypass them) becomes an open owner step
    (`[ ] require <jobs> on <main>, administrators included`), since only an admin can change branch
@@ -143,7 +143,7 @@ Required keys and the ones init writes by default:
 ```
 
 `mode` is `"manual"` or `"autonomous"` (step 4). After writing it, run the installer once
-(`npx softure-skills`, or `node node_modules/@softure-ai/skills/scripts/install.mjs` when the package
+(`npx --yes --package @softure-ai/skills@<version> softure-skills`, or `node node_modules/@softure-ai/skills/scripts/install.mjs` when the package
 is installed) so the `AGENTS.md` block carries that mode's rules, and list it in the report.
 `migrations` is either `null` or `{ "dir", "pattern", "regenerate" }`. Keep `release.owner: true`
 unless the user explicitly says otherwise. Skills never release or deploy on their own.

@@ -61,13 +61,41 @@ def _merge(base: dict, override: dict) -> dict:
     return merged
 
 
+MIGRATIONS_SHAPE = '`null` or { "dir": "<folder>", "pattern": "<regex>", "regenerate": "<script>" }'
+
+
+def shape_errors(data: dict) -> list[str]:
+    """Keys of workflow.json whose value has the wrong shape (WORKFLOW.md §2), one line each."""
+    errors = []
+    migrations = data.get("migrations")
+    if migrations is not None:
+        if not isinstance(migrations, dict):
+            errors.append(f"context/workflow.json: `migrations` is {json.dumps(migrations)}; "
+                          f"expected {MIGRATIONS_SHAPE}")
+        else:
+            if not isinstance(migrations.get("dir"), str) or not migrations["dir"].strip():
+                errors.append("context/workflow.json: `migrations.dir` must be a non-empty string "
+                              f"(the migrations folder); expected {MIGRATIONS_SHAPE}")
+            for key in ("pattern", "regenerate"):
+                if migrations.get(key) is not None and not isinstance(migrations[key], str):
+                    errors.append(f"context/workflow.json: `migrations.{key}` must be a string or null; "
+                                  f"expected {MIGRATIONS_SHAPE}")
+    return errors
+
+
 def load_config(root: str | None = None) -> dict:
+    """The resolved config. A key with the wrong shape stops the caller with one line naming it."""
     root = root or main_root()
     path = os.path.join(root, CONFIG_PATH)
     data: dict = {}
     if os.path.exists(path):
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
+    if not isinstance(data, dict):
+        sys.exit("context/workflow.json must hold a JSON object")
+    errors = shape_errors(data)
+    if errors:
+        sys.exit("\n".join(errors))
     config = _merge(DEFAULTS, data)
     if not config.get("mainBranch"):
         config["mainBranch"] = _detect_main_branch(root)

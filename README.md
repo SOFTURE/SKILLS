@@ -47,7 +47,7 @@ jobs:
   context-doctor:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: npx --yes --package @softure-ai/skills@<version> softure-skills doctor
         env:
           npm_config_ignore_scripts: "true"
@@ -58,14 +58,14 @@ It fails on drift in `context/` (a roadmap left after its archive, archived chan
 misses pushes to the main branch (`ci-doctor-trigger`: no `push` trigger for it, a paths filter, an `if:`; without
 the push trigger the main branch's head has no check run to read). The installer prints the workflow until one runs
 the doctor, asks to rename a job that runs it under another name, and prints the `on:` block while the trigger is
-incomplete. `npx softure-skills state` regenerates `context/state.json`, which the
+incomplete. `npx --no softure-skills state` regenerates `context/state.json`, which the
 scripts otherwise write themselves. When nothing names the project, its first run (and the installer) writes the
 repository name into `context/workflow.json` → `project`, so the name no longer depends on how the repository was cloned.
 
 **Roadmap state written after the merge** (`worktree.cloudState: "action"`, WORKFLOW §2). Item pull requests
 never touch `context/foundation/roadmap.md` or `context/state.json`, so parallel pull requests stop conflicting on
 them and none needs a back-merge of the main branch for them. A `roadmap-sync` workflow (the installer prints it;
-the doctor fails with `roadmap-sync-missing` until one exists) runs `npx softure-skills roadmap-sync --push` on
+the doctor fails with `roadmap-sync-missing` until one exists) runs `npx --yes --package @softure-ai/skills@<version> softure-skills roadmap-sync --push` on
 every push to the main branch, one run at a time: every row whose change is archived there but not yet `done`
 gets the `done` edit from the archived handoff, `context/state.json` is regenerated, and one commit is pushed with
 the workflow's token. Then it starts the `context-doctor` workflow on that commit. Rolling it out: set
@@ -85,9 +85,9 @@ the workflow's token. Then it starts the `context-doctor` workflow on that commi
 **Rolling out to an existing project** (WORKFLOW §12.4). A project that adopted the package earlier
 usually fails on history. Put it right, in this order, one pass per repository:
 
-1. `npx softure-skills doctor --fix`, then `--fix --write`: the mechanical repairs (archived change
+1. `npx --no softure-skills doctor --fix`, then `--fix --write`: the mechanical repairs (archived change
    statuses, with the old value kept as `legacy_status`; archive index links to moved files). Commit.
-2. `npx softure-skills doctor --sweep --json`, worked by an agent with the `softure-doctor` skill
+2. `npx --no softure-skills doctor --sweep --json`, worked by an agent with the `softure-doctor` skill
    ("Sweep history to zero"): every entry settled with its evidence (commit, release, file), never
    without, in one change, until the doctor exits 0. Entries classed `superseded` (later roadmaps,
    releases or changes made them obsolete) are closed by the agent as obsolete, never forwarded; post-merge
@@ -98,13 +98,14 @@ usually fails on history. Put it right, in this order, one pass per repository:
    connector, a step outside the repository), carried to the live roadmap or a `cockpit` issue.
 4. The `context-doctor` job above, once the doctor is at zero.
 
-`npx softure-skills doctor --baseline` exists only as a last resort, for a project that cannot finish
+`npx --no softure-skills doctor --baseline` exists only as a last resort, for a project that cannot finish
 the history sweep at once: it accepts today's failures in `context/doctor-baseline.json`, the check
 then fails on anything new, and the file only shrinks. The recommended path is the sweep to zero.
 
 ## Many projects at once
 
-`npx softure-skills portfolio` is read-only: it reads `context/state.json` from the main branch of every
+`softure-skills portfolio` (run as `npx --yes --package @softure-ai/skills@<version> softure-skills portfolio`, since it
+usually runs outside any project) is read-only: it reads `context/state.json` from the main branch of every
 listed repository (arguments, or `~/.config/softure/portfolio.json` outside any project) and prints one table:
 
 ```

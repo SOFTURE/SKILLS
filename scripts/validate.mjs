@@ -14,6 +14,9 @@
 // - any shipped file names the removed wake routine, its config key or the former name of the cockpit label
 // - the Bugs and gaps rules let a gap end as text pasted in a chat, or the package-update routine or the code review
 //   stop auditing every dependency for high or critical advisories
+// - a doc, rule, routine or skill runs `npx softure-skills` in a form that can install an unscoped package named
+//   `softure-skills` from the registry (only `npx --no softure-skills …` or the scoped
+//   `npx --yes --package @softure-ai/skills@<version> softure-skills …` are allowed)
 
 import fs from "node:fs";
 import path from "node:path";
@@ -176,12 +179,32 @@ for (const [pattern, what] of [
 }
 // Every dependency is audited for high or critical advisories, not only @softure-ai/* (doctor --audit).
 for (const [rel, pattern, what] of [
-  ["routines/package-updates.md", /npx softure-skills doctor --audit/, "run the dependency audit"],
+  ["routines/package-updates.md", /npx --no softure-skills doctor --audit/, "run the dependency audit"],
   ["routines/package-updates.md", /bump the affected package to the lowest fixed version/, "bump a package with a high or critical advisory"],
-  ["skills/softure-code-review/SKILL.md", /npx softure-skills doctor --audit/, "run the dependency audit"],
+  ["skills/softure-code-review/SKILL.md", /npx --no softure-skills doctor --audit/, "run the dependency audit"],
   ["skills/softure-code-review/SKILL.md", /at `high` or `critical` is a \*\*Critical\*\* finding/, "grade a high or critical advisory Critical"],
 ]) {
   if (!pattern.test(fs.readFileSync(path.join(ROOT, rel), "utf8"))) errors.push(`${rel}: does not ${what}`);
+}
+
+// `npx softure-skills` outside a project with the package installed resolves the unscoped name on the registry, and
+// npx installs without asking in CI and agent sessions: package confusion. Allowed: `npx --no softure-skills …`
+// (fails instead of fetching) or the scoped `npx --yes --package @softure-ai/skills@<version> softure-skills …`.
+const NPX_BIN = /npx((?:\s+-[-\w=]+)*)\s+softure-skills\b/g;
+const npxScope = ["README.md", "WORKFLOW.md", "ONBOARD.md", "scripts/install.mjs", "rules", "routines", "skills"]
+  .map((rel) => path.join(ROOT, rel))
+  .filter((full) => fs.existsSync(full))
+  .flatMap((full) => (fs.statSync(full).isDirectory() ? walk(full) : [full]))
+  .filter((file) => /\.(md|mjs|py|sh)$/.test(file));
+for (const file of npxScope) {
+  const text = fs.readFileSync(file, "utf8");
+  for (const match of text.matchAll(NPX_BIN)) {
+    if (/(^|\s)--no(-install)?(\s|$)/.test(match[1])) continue;
+    const line = text.slice(0, match.index).split("\n").length;
+    errors.push(`${path.relative(ROOT, file)}:${line}: \`${match[0].replace(/\s+/g, " ")}\` can install the unscoped package `
+      + "softure-skills from the registry; write `npx --no softure-skills …` inside a project, or "
+      + "`npx --yes --package @softure-ai/skills@<version> softure-skills …` outside one");
+  }
 }
 
 if (errors.length > 0) {

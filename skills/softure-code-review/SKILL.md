@@ -78,7 +78,7 @@ Read all of them before reading the code. Note which rules are relevant to the t
      message layer, design tokens instead of raw values.
    - **Reuse:** a SOFTURE module or an existing helper that already does this (WORKFLOW §10).
    - **Dependencies** (whenever the project has a `package.json`, whatever the diff touches): run
-     `npx softure-skills doctor --audit` (`npm audit --audit-level=high` when the installed skills predate
+     `npx --no softure-skills doctor --audit` (`npm audit --audit-level=high` when the installed skills predate
      `--audit`; the package manager's own audit when the doctor names another lockfile). Every package it reports
      at `high` or `critical` is a **Critical** finding, cited `npm audit` with the advisory link, located at the
      lockfile, with the fix it names (the version to bump to). An advisory in a dependency the diff did not touch

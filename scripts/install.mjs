@@ -87,6 +87,10 @@ const SYNC_STEP = (version) => [
   "        env:",
   "          npm_config_ignore_scripts: \"true\"",
 ];
+// Third-party actions in the workflows the installer prints are pinned to a full commit SHA, the release tag as a
+// comment: the roadmap-sync job holds a token that can push to the main branch, and a moved tag would run with it.
+// The package-update routine keeps the pin current (routines/package-updates.md).
+const CHECKOUT_ACTION = "actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0";
 const SYNC_WORKFLOW_YAML = (version, branch, doctorFile = "doctor.yml", push = "token") => (push === "deploy-key"
   ? [
     ...SYNC_WORKFLOW_HEAD(branch),
@@ -108,7 +112,7 @@ const SYNC_WORKFLOW_YAML = (version, branch, doctorFile = "doctor.yml", push = "
     `            echo "::error title=roadmap-sync::the secret ${SYNC_DEPLOY_KEY_SECRET} is missing: add a deploy key with write access and its private key as that secret (README: Roadmap state written after the merge)"`,
     "            exit 1",
     "          }",
-    "      - uses: actions/checkout@v4",
+    `      - uses: ${CHECKOUT_ACTION}`,
     "        with:",
     `          ref: ${branch}`,
     `          ssh-key: \${{ secrets.${SYNC_DEPLOY_KEY_SECRET} }}`,
@@ -125,7 +129,7 @@ const SYNC_WORKFLOW_YAML = (version, branch, doctorFile = "doctor.yml", push = "
     "    runs-on: ubuntu-latest",
     "    timeout-minutes: 5",
     "    steps:",
-    "      - uses: actions/checkout@v4",
+    `      - uses: ${CHECKOUT_ACTION}`,
     "        with:",
     `          ref: ${branch}`,
     ...SYNC_STEP(version),
@@ -142,7 +146,7 @@ const SYNC_DEPLOY_KEY_STEPS = (repoUrl, branch) => [
   `4. ${repoUrl}/settings/rules: in the ruleset on ${branch}, add "Deploy keys" to the bypass list (Always allow)`,
   "5. delete both key files",
 ].join("\n");
-const CI_LINE = "npx softure-skills doctor";
+const CI_LINE = "npx --no softure-skills doctor";
 // The CI job that runs the doctor has this fixed name, so a reader (portfolio --source api, an aggregator)
 // finds its check run on the main branch's head. No paths filter and no condition: it runs on every push.
 const CI_JOB = "context-doctor";
@@ -150,7 +154,7 @@ const CI_JOB_YAML = (version) => [
   `  ${CI_JOB}:  # keep this name: readers look for the check run "${CI_JOB}"`,
   "    runs-on: ubuntu-latest",
   "    steps:",
-  "      - uses: actions/checkout@v4",
+  `      - uses: ${CHECKOUT_ACTION}`,
   `      - run: npx --yes --package @softure-ai/skills@${version} softure-skills doctor`,
   "        env:",
   "          npm_config_ignore_scripts: \"true\"  # run the doctor only, no install into the checkout",

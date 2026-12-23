@@ -229,6 +229,21 @@ class DoctorTest(unittest.TestCase):
         code, report = self.project.doctor()
         self.assertEqual(code, 0, report)
 
+    def test_a_string_in_migrations_fails_with_workflow_shape(self) -> None:
+        rel = "context/workflow.json"
+        workflow = json.loads(self.project.read(rel))
+        for value in ("supabase/migrations", {"pattern": "^[0-9]+_.*"}):
+            with self.subTest(value=value):
+                self.project.write(rel, json.dumps({**workflow, "migrations": value}, indent=2) + "\n")
+                code, report = self.project.doctor()
+                self.assertEqual(code, 1, report)
+                failures = [f for f in report["failures"] if f["code"] == "workflow-shape"]
+                self.assertEqual(len(failures), 1, report)
+                self.assertIn("migrations", failures[0]["message"])
+        self.project.write(rel, json.dumps({**workflow, "migrations": {"dir": "supabase/migrations"}}, indent=2) + "\n")
+        code, report = self.project.doctor()
+        self.assertEqual([f for f in report["failures"] if f["code"] == "workflow-shape"], [], report)
+
     def test_no_context_directory_passes(self) -> None:
         shutil.rmtree(self.project.path("context"))
         code, _ = self.project.doctor()

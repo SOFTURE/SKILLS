@@ -2,7 +2,7 @@
 """Dependency audit: open high or critical security advisories in a project's npm dependencies.
 
     doctor.py --audit [--root <dir>] [--json]
-    npx softure-skills doctor --audit [--json]
+    npx --no softure-skills doctor --audit [--json]
 
 Every dependency counts, not only `@softure-ai/*`: a framework or third-party package with a published advisory is
 as much the project's problem as a SOFTURE one. The check runs `npm audit --audit-level=high --json` in the project

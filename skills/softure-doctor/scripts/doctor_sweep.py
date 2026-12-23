@@ -2,7 +2,7 @@
 """softure-doctor --sweep: every remaining failure as a worklist entry with the evidence to settle it.
 
     doctor.py --sweep [--json] [--root <dir>]
-    npx softure-skills doctor --sweep [--json]
+    npx --no softure-skills doctor --sweep [--json]
 
 Read-only. One entry per thing to settle (an unticked Progress item, a Summary placeholder, an open
 row, an open owner check, ...), each with `path`, `line` and the exact `text` of the line, the
@@ -123,8 +123,8 @@ SETTLE_OWNER = {
     "owner-step-duplicate": "mechanical: `doctor --fix --write` merges the steps into one entry listing the items",
     "backlog-without-roadmap": "move live entries to a queued roadmap, then remove the folder",
     "change-id-reused": "give the open change a unique id: rename its folder, its `change_id` and its roadmap row",
-    "state-missing": "`npx softure-skills state`, commit context/state.json",
-    "state-stale": "`npx softure-skills state`, commit context/state.json",
+    "state-missing": "`npx --no softure-skills state`, commit context/state.json",
+    "state-stale": "`npx --no softure-skills state`, commit context/state.json",
 }
 
 

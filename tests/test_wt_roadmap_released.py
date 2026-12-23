@@ -360,6 +360,29 @@ class ReleasedTest(unittest.TestCase):
         self.assertRegex(pushed, r"\*\*WK-8\*\* .*\| done \|")
         self.assertIsNone(context_state.staleness(context_state.GitReader(origin.name, "main")))
 
+    def released_line(self, tag: str, committed: str, zone: str | None) -> str:
+        """Release a lightweight `tag` on a commit dated `committed` (with its own offset); the recorded line."""
+        config = {"mode": "autonomous", "mainBranch": "main", **({"timezone": zone} if zone else {})}
+        self.write("context/workflow.json", json.dumps(config) + "\n")
+        self.write("context/foundation/roadmap.md", roadmap(
+            [("WK-8", "search-titles", "done_code (2026-01-02; waiting: release)")], owner=[], release=[]))
+        self.archive("search-titles")
+        self.git("add", "-A")
+        subprocess.run(["git", "commit", "-q", "-m", "WK-8 merged on the forge"], cwd=self.repo, check=True,
+                       env={**os.environ, **GIT_ENV, "GIT_COMMITTER_DATE": committed, "GIT_AUTHOR_DATE": committed})
+        self.git("tag", tag)
+        result = self.run_script("released", tag)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return self.state()["last_release"]["date"]
+
+    def test_released_dates_a_lightweight_tag_in_the_project_zone(self) -> None:
+        # 2026-12-23 02:30 +0700 is 2026-12-22 20:30 in Warsaw: the day the release was cut there.
+        self.assertEqual(self.released_line("v1.2.0", "2026-12-23T02:30:08+07:00", "Europe/Warsaw"), "2026-12-22")
+
+    def test_released_takes_the_day_a_date_tag_names(self) -> None:
+        self.assertEqual(self.released_line("v2026.12.22-3", "2026-12-23T02:30:08+07:00", "Asia/Tokyo"),
+                         "2026-12-22")
+
     def test_released_refuses_an_unknown_tag(self) -> None:
         self.write("context/foundation/roadmap.md", roadmap(
             [("WK-8", "search-titles", "done_code (2026-01-02; waiting: release)")], owner=[], release=[]))

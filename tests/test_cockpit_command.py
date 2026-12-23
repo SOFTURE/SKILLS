@@ -349,9 +349,21 @@ class ReleaseGateTest(unittest.TestCase):
     def test_dropping_the_dependency_audit_fails_the_gate(self) -> None:
         for rel in ("routines/package-updates.md", "skills/softure-code-review/SKILL.md"):
             with self.subTest(rel=rel):
-                result = validate((rel, "npx softure-skills doctor --audit", "npm outdated"))
+                result = validate((rel, "npx --no softure-skills doctor --audit", "npm outdated"))
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(f"{rel}: does not run the dependency audit", result.stderr)
+
+    def test_a_bare_npx_of_the_bin_fails_the_gate(self) -> None:
+        """A bare `npx softure-skills` outside a project fetches an unscoped package from the registry (#143)."""
+        for rel, old, new in (("rules/AGENTS.md", "npx --no softure-skills doctor --protection",
+                               "npx softure-skills doctor --protection"),
+                              ("skills/softure-doctor/SKILL.md", "npx --no softure-skills doctor --audit",
+                               "npx -y softure-skills doctor --audit")):
+            with self.subTest(rel=rel):
+                result = validate((rel, old, new))
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"{rel}:", result.stderr)
+                self.assertIn("can install the unscoped package softure-skills", result.stderr)
 
     def test_a_removed_name_fails_the_gate(self) -> None:
         result = validate(("WORKFLOW.md", "### 8.6 Cockpit issues", "### 8.6 Cockpit issues (" + "cockpit" + "Wake)"))

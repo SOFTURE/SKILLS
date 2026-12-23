@@ -51,6 +51,11 @@ These hold whatever the project's memory, a previous run, a chat message or the 
   version in workflows, scripts and `context/workflow.json` (`integration.*`), the files `softure-deploy init`
   generates (`docker/server/deploy.sh`, `deploy.json` `$schema`), `docs/deployment.md`, and schema pins such as
   `marketing.json`'s `$schema`.
+- **Pinned actions:** the workflows the installer printed (`roadmap-sync.yml`, the `context-doctor` job) and the
+  project's own workflows pin third-party actions to a full commit SHA with the release tag as a comment
+  (`actions/checkout@<sha> # v4.4.0`). When a newer release of the same major exists, move the SHA and the comment
+  together, taking the SHA from the release tag (`git ls-remote --tags https://github.com/<owner>/<action>`), never
+  from a branch. A `uses:` on a bare tag (`@v4`) in a job with write permissions is pinned in the same pull request.
 - **Held packages:** `context/workflow.json` → `routines.packageUpdates.hold` lists `{ "package", "issue", "since" }`
   for a package defect (step 7) and `{ "package", "issue", "since", "owner" }` for a bump that waits for the owner's
   decision (step 6). A defect hold stays until its issue is closed **and** a published version contains the fix (check
@@ -69,7 +74,7 @@ Bumping `@softure-ai/*` alone leaves a framework or third-party package with a p
 audit on every dependency, every night:
 
 ```bash
-npx softure-skills doctor --audit      # npm audit --audit-level=high, one line per vulnerable package
+npx --no softure-skills doctor --audit      # npm audit --audit-level=high, one line per vulnerable package
 ```
 
 (`npm audit --audit-level=high` directly when the installed skills predate `--audit`; another package manager's own
@@ -108,13 +113,13 @@ step 6.
 - Install with the command the project documents (`AGENTS.md`, `workflow.json` → `worktree.setup`); independent
   packages move together; every pin of one package moves together (all `deploy@<version>` pins to the commit of
   that tag).
-- **`@softure-ai/skills`:** after installing it, run `npx softure-skills` (it refreshes `.claude/skills/` and the
-  managed block in `AGENTS.md`; never hand-edit that block), then `npx softure-skills state` and commit the
-  regenerated `context/state.json` in the same pull request, then `npx softure-skills doctor`, which must exit 0.
-  Then `npx softure-skills doctor --sweep --json`: every entry under `incomplete` (an open owner entry without
+- **`@softure-ai/skills`:** after installing it, run `npx --no softure-skills` (it refreshes `.claude/skills/` and the
+  managed block in `AGENTS.md`; never hand-edit that block), then `npx --no softure-skills state` and commit the
+  regenerated `context/state.json` in the same pull request, then `npx --no softure-skills doctor`, which must exit 0.
+  Then `npx --no softure-skills doctor --sweep --json`: every entry under `incomplete` (an open owner entry without
   a title, `why`, `steps` or `answers`, WORKFLOW §12.1.1) is completed in the same pull request as the doctor
   skill's "Complete the owner entries" says: the sub-items written under the existing line, in `chatLanguage`,
-  the line itself untouched so every entry keeps its `id`; then `npx softure-skills state` again. An entry whose
+  the line itself untouched so every entry keeps its `id`; then `npx --no softure-skills state` again. An entry whose
   reason or outcome the repository does not show is completed as far as it shows and named in the report.
   A new skills version can change what `state.json` holds; skipping the regeneration turns the `context-doctor`
   check red. Check that the installed version equals the lockfile and the newest on npm.
@@ -169,7 +174,7 @@ enough: without a record the next release fails at the secret check and nothing 
   "<the decision in one line>" }` to `routines.packageUpdates.hold`, with the same owner-field keys. The `owner`
   field marks the hold as owner work.
 
-Every one of these is regenerated into `context/state.json` (`npx softure-skills state`) in the same pull request:
+Every one of these is regenerated into `context/state.json` (`npx --no softure-skills state`) in the same pull request:
 the `owner_queue` lists `## Before the next release` lines, `ownerSteps` entries and owner holds, with `kind:
 "secret"` when the step names a secret, key, token or password (`SOFTURE_EMAIL_KEY_SECRET` included).
 

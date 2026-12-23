@@ -2,7 +2,7 @@
 """softure-doctor --fix: the mechanical repairs of history, as a dry run unless `--write` is given.
 
     doctor.py --fix [--write] [--json] [--root <dir>]
-    npx softure-skills doctor --fix [--write]
+    npx --no softure-skills doctor --fix [--write]
 
 These shapes are mechanical, and only files under `context/` are edited:
 

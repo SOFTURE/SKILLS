@@ -35,7 +35,7 @@
           line. One commit, `context/state.json` included; a re-run commits nothing (wt_release.py).
 
 `sync` — the post-merge step of `worktree.cloudState: "action"`, run by the `roadmap-sync` workflow on every push
-          to the main branch (`npx softure-skills roadmap-sync --push`): every row of the active roadmap and of each
+          to the main branch (`npx --yes --package @softure-ai/skills@<version> softure-skills roadmap-sync --push`): every row of the active roadmap and of each
           queued roadmap (`foundation/roadmaps/roadmap-<name>.md`, settled in its own file) whose change is archived
           on the main branch but whose status is not yet `done`, `done_code`, `dropped` or `carried` gets the `done`
           edit from its `## Roadmap handoff`, and `context/state.json` is regenerated. One commit on top of
@@ -786,8 +786,48 @@ def run_local(mode: str, change_id: str, arg: str | None, dry: bool, verified: s
 # ---------------------------------------------------------------- released <tag>
 
 
+DATE_TAG = re.compile(r"^v?(?P<y>[0-9]{4})[.-](?P<m>[0-9]{2})[.-](?P<d>[0-9]{2})(?:-[0-9]+)?$")
+
+
+def project_zone(repo: str):
+    """`workflow.json` → `timezone` as a tzinfo; the machine's zone when unset or unknown."""
+    name = str((load_config(repo).get("timezone") or "")).strip()
+    if name:
+        try:
+            from zoneinfo import ZoneInfo
+            return ZoneInfo(name)
+        except Exception:  # noqa: BLE001 - an unknown zone or a missing tz database falls back to the machine's zone
+            print(f"note: unknown `timezone` {name!r} in context/workflow.json — using the machine's zone",
+                  file=sys.stderr)
+    return None
+
+
+def project_today(repo: str) -> str:
+    """Today's date in the project's time zone."""
+    return dt.datetime.now(dt.timezone.utc).astimezone(project_zone(repo)).date().isoformat()
+
+
+def release_date(repo: str, tag: str) -> str:
+    """The day `tag` was cut, in the project's time zone.
+
+    A date tag (`vYYYY.MM.DD[-n]`) names its day. Otherwise the tag's creator time (the tagger date of an annotated
+    tag, the committer date of a lightweight one) is converted to `timezone`: the date git prints keeps the offset
+    the commit was made in, which a merge on the forge takes from the merging account, one day off late at night."""
+    named = DATE_TAG.match(tag)
+    if named:
+        try:
+            return dt.date(int(named["y"]), int(named["m"]), int(named["d"])).isoformat()
+        except ValueError:
+            pass
+    stamp = git(repo, "for-each-ref", "--format=%(creatordate:unix)", f"refs/tags/{tag}").strip()
+    if not stamp.isdigit():
+        return project_today(repo)
+    return dt.datetime.fromtimestamp(int(stamp), dt.timezone.utc).astimezone(project_zone(repo)).date().isoformat()
+
+
 def resolve_tag(repo: str, tag: str, cloud: bool) -> tuple[str, str]:
-    """(commit of `tag`, its date). A cloud session fetches the tag first; an unknown tag stops the run."""
+    """(commit of `tag`, its date in the project's zone). A cloud session fetches the tag first; an unknown tag stops
+    the run."""
     if cloud:
         subprocess.run(["git", "-C", repo, "fetch", "-q", "origin", f"refs/tags/{tag}:refs/tags/{tag}"],
                        capture_output=True)
@@ -795,8 +835,7 @@ def resolve_tag(repo: str, tag: str, cloud: bool) -> tuple[str, str]:
                            capture_output=True, text=True)
     if found.returncode != 0:
         sys.exit(f"tag `{tag}` not found (fetch it first: git fetch origin tag {tag})")
-    date = git(repo, "for-each-ref", "--format=%(creatordate:short)", f"refs/tags/{tag}").strip()
-    return found.stdout.strip(), date or dt.date.today().isoformat()
+    return found.stdout.strip(), release_date(repo, tag)
 
 
 def carried_changes(repo: str, rev: str) -> dict[str, str]:
@@ -841,7 +880,7 @@ def plan_release(repo: str, rev: str, tag: str, cloud: bool) -> tuple[dict, list
     def exists(path: str) -> bool:
         return bool(git(repo, "ls-tree", rev, path).strip())
 
-    today = dt.date.today().isoformat()
+    today = project_today(repo)
     changes, report = wt_release.settle(read, listdir, exists, carried, tag, tag_date, today,
                                         merge_shas(repo, rev, carried_changes(repo, rev)))
     if reader and changes:
