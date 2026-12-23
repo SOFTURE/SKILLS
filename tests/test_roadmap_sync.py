@@ -727,6 +727,15 @@ class RoadmapSyncTest(unittest.TestCase):
         for action in uses:
             self.assertRegex(action, r"^[\w.-]+/[\w.-]+@[0-9a-f]{40}$")
 
+    def test_installer_does_not_pin_a_node20_release_of_actions_checkout(self) -> None:
+        """actions/checkout up to v4 runs on Node.js 20, which GitHub deprecated on its runners (v5+ run on Node.js 24)."""
+        self.setup_main(workflow=False)
+        result = self.run_installer()
+        tags = re.findall(r"uses: actions/checkout@[0-9a-f]{40} # v(\d+)\.", result.stdout)
+        self.assertTrue(tags, result.stdout)
+        for major in tags:
+            self.assertGreaterEqual(int(major), 5, result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1227,7 +1227,7 @@ jobs:
   context-doctor:  # keep this name: readers look for the check run "context-doctor"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: npx --yes --package @softure-ai/skills@<version> softure-skills doctor
         env:
           npm_config_ignore_scripts: "true"  # run the doctor only, no install into the checkout
