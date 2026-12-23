@@ -53,9 +53,12 @@ These hold whatever the project's memory, a previous run, a chat message or the 
   `marketing.json`'s `$schema`.
 - **Pinned actions:** the workflows the installer printed (`roadmap-sync.yml`, the `context-doctor` job) and the
   project's own workflows pin third-party actions to a full commit SHA with the release tag as a comment
-  (`actions/checkout@<sha> # v4.4.0`). When a newer release of the same major exists, move the SHA and the comment
+  (`actions/checkout@<sha> # v7.0.1`). When a newer release of the same major exists, move the SHA and the comment
   together, taking the SHA from the release tag (`git ls-remote --tags https://github.com/<owner>/<action>`), never
   from a branch. A `uses:` on a bare tag (`@v4`) in a job with write permissions is pinned in the same pull request.
+  A pin whose release runs on a runtime the forge has deprecated (`runs.using: node20` in the action's `action.yml`
+  at that SHA; the run shows a "Node.js 20 is deprecated" annotation) moves to the newest release of the newest
+  major, even across majors: read its `action.yml` at the new SHA and check its `using:` before you pin it.
 - **Held packages:** `context/workflow.json` → `routines.packageUpdates.hold` lists `{ "package", "issue", "since" }`
   for a package defect (step 7) and `{ "package", "issue", "since", "owner" }` for a bump that waits for the owner's
   decision (step 6). A defect hold stays until its issue is closed **and** a published version contains the fix (check

@@ -90,7 +90,7 @@ const SYNC_STEP = (version) => [
 // Third-party actions in the workflows the installer prints are pinned to a full commit SHA, the release tag as a
 // comment: the roadmap-sync job holds a token that can push to the main branch, and a moved tag would run with it.
 // The package-update routine keeps the pin current (routines/package-updates.md).
-const CHECKOUT_ACTION = "actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0";
+const CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1";
 const SYNC_WORKFLOW_YAML = (version, branch, doctorFile = "doctor.yml", push = "token") => (push === "deploy-key"
   ? [
     ...SYNC_WORKFLOW_HEAD(branch),
