@@ -201,7 +201,7 @@ takes the item it was given and does not need `origin/<main>` to show it free.
 **`worktree.cloudState: "action"`** keeps the branch as clean as `"main"` (no
 roadmap row, no `context/state.json`, A4 archives with `--handoff`) but pushes
 nothing to `origin/<main>` either: points 1, 6 and 7 print a note and commit
-nothing, and the project's `roadmap-sync` workflow (`npx --yes --package @softure-ai/skills@<version> softure-skills
+nothing, and the project's `roadmap-sync` workflow (`npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills
 roadmap-sync --push`, one run at a time on every push to `<main>`) writes the
 `done` row from the archived handoff and regenerates the state right after the
 merge. Parallel pull requests then never conflict on those files, a merge of

@@ -67,6 +67,11 @@ VOLATILE_FIELDS = ("updated_at", "open_changes")
 # Owner-queue entries from these sources are refreshed like open_changes: a change branch edits them.
 VOLATILE_SOURCES = ("context/changes/",)
 HANDOFF_SECTION = "Roadmap handoff"
+# A key line of the handoff section, as `wt-roadmap.py` reads it (`- **Status:** …`, or a hand-written `- Status: …`).
+# The same patterns as there, so `doctor` and `roadmap-sync` agree on whether an archived change carries a handoff.
+HANDOFF_LINE_RE = re.compile(r"^- \*\*(?P<key>[^*]+):\*\* ?(?P<value>.*)$")
+PLAIN_HANDOFF_LINE_RE = re.compile(r"^- (?P<key>Status|Done|Owner check|Owner step \(after release\)|Owner step|"
+                                   r"Before the next release): ?(?P<value>.*)$", re.IGNORECASE)
 HANDOFF_OWNER_RE = re.compile(r"^- (?:\*\*)?Owner (?P<what>step|check)(?P<after>\s*\(after release\))?:(?:\*\*)?\s*"
                               r"(?P<text>.+)$", re.IGNORECASE)
 # The marker of an owner step: `owner step:`, or `owner step (after release):` for a step the owner can only take once a
@@ -294,6 +299,13 @@ def sections(text: str) -> dict[str, list[str]]:
         if current is not None:
             result[current].append(line)
     return result
+
+
+def has_roadmap_handoff(change_md: str) -> bool:
+    """True when an archived change.md carries a `## Roadmap handoff` with at least one key line: the condition
+    `roadmap-sync` (`wt-roadmap.py sync`) settles a row on; without it the row stays as it is."""
+    return any(HANDOFF_LINE_RE.match(line.strip()) or PLAIN_HANDOFF_LINE_RE.match(line.rstrip())
+               for line in sections(change_md).get(HANDOFF_SECTION, []))
 
 
 def title_of(text: str) -> str | None:

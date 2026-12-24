@@ -120,7 +120,7 @@ work?"
      edge or Access setting, or server steps; otherwise PASS with "not applicable"; WORKFLOW §14
      rules 3 to 5): every name the plan uses comes from research's `## Infrastructure survey`, not
      a guess; every command for the owner is copied from the pinned package README in the scoped
-     `npx --yes --package @softure-ai/<pkg>@<version> <bin>` form outside an app; every real run on a
+     `npx --yes --ignore-scripts --package @softure-ai/<pkg>@<version> <bin>` form outside an app; every real run on a
      server has a `--check` step before it; verify checks only public paths; every public route the
      plan adds or moves is in both the Access bypass list and the verify configuration. A plan that
      adds a public route without both is CRITICAL; a missing survey sends it back to research.

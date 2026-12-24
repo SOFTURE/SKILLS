@@ -16,7 +16,7 @@
 //   stop auditing every dependency for high or critical advisories
 // - a doc, rule, routine or skill runs `npx softure-skills` in a form that can install an unscoped package named
 //   `softure-skills` from the registry (only `npx --no softure-skills …` or the scoped
-//   `npx --yes --package @softure-ai/skills@<version> softure-skills …` are allowed)
+//   `npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills …` are allowed)
 
 import fs from "node:fs";
 import path from "node:path";
@@ -189,7 +189,7 @@ for (const [rel, pattern, what] of [
 
 // `npx softure-skills` outside a project with the package installed resolves the unscoped name on the registry, and
 // npx installs without asking in CI and agent sessions: package confusion. Allowed: `npx --no softure-skills …`
-// (fails instead of fetching) or the scoped `npx --yes --package @softure-ai/skills@<version> softure-skills …`.
+// (fails instead of fetching) or the scoped `npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills …`.
 const NPX_BIN = /npx((?:\s+-[-\w=]+)*)\s+softure-skills\b/g;
 const npxScope = ["README.md", "WORKFLOW.md", "ONBOARD.md", "scripts/install.mjs", "rules", "routines", "skills"]
   .map((rel) => path.join(ROOT, rel))
@@ -203,7 +203,21 @@ for (const file of npxScope) {
     const line = text.slice(0, match.index).split("\n").length;
     errors.push(`${path.relative(ROOT, file)}:${line}: \`${match[0].replace(/\s+/g, " ")}\` can install the unscoped package `
       + "softure-skills from the registry; write `npx --no softure-skills …` inside a project, or "
-      + "`npx --yes --package @softure-ai/skills@<version> softure-skills …` outside one");
+      + "`npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills …` outside one");
+  }
+}
+
+// A pinned `npx --yes --package @softure-ai/<pkg>@<version>` fetches the package and its dependencies; without
+// `--ignore-scripts` their install scripts run in the adopting app's CI (the roadmap-sync job can push to the main
+// branch). Every such form in the docs and in the workflows the installer prints carries the flag (#151).
+const NPX_PACKAGE = /npx((?:\s+-[-\w=]+)*)\s+--package[\s=]+@softure-ai\/[^\s`]+/g;
+for (const file of npxScope) {
+  const text = fs.readFileSync(file, "utf8");
+  for (const match of text.matchAll(NPX_PACKAGE)) {
+    if (/(^|\s)--ignore-scripts(\s|$)/.test(match[1])) continue;
+    const line = text.slice(0, match.index).split("\n").length;
+    errors.push(`${path.relative(ROOT, file)}:${line}: \`${match[0].replace(/\s+/g, " ")}\` runs the install scripts of `
+      + "whatever dependency versions npx resolves; write `npx --yes --ignore-scripts --package @softure-ai/<pkg>@<version> …`");
   }
 }
 

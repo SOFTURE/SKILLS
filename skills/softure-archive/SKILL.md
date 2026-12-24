@@ -81,6 +81,8 @@ hard stops. Sample reports: [references/example-archive.md](references/example-a
 3. **Update the roadmap** (when change.md has `roadmap_item`, or a row with `` `<id>` `` exists).
    With `--handoff` (a change branch, see *Inside a worktree*), do not touch `roadmap.md`: write
    the same decisions into `change.md` → `## Roadmap handoff` instead (below), then go on with step 5.
+   `worktree.cloudState: "action"` in `context/workflow.json` implies `--handoff`, flag given or not: in that mode
+   only the roadmap-sync workflow edits `roadmap.md`, and it settles no row whose archive lacks the section.
    - Match exactly: the row whose second cell is `` `<id>` ``. One item can spawn several
      changes, so a near miss is never closed. If `roadmap_item` names an ID whose row carries a
      different change-id, report it and leave the row alone.
@@ -121,10 +123,11 @@ hard stops. Sample reports: [references/example-archive.md](references/example-a
    hit to `archive/<created>-<id>`. Links inside the archived folder are relative and stay valid.
 6. **Verify** that the old folder is gone, the new one exists, the roadmap row has exactly one
    match, and no dangling `changes/<id>` links remain.
-7. **State and doctor** (WORKFLOW §12; skip both with `--handoff`: the branch never writes
-   `context/state.json`, `wt-roadmap.py done` does after the merge). Once the paths below are
+7. **State and doctor** (WORKFLOW §12). With `--handoff` skip the state (the branch never writes
+   `context/state.json`, `wt-roadmap.py done` or the roadmap-sync workflow does after the merge) but still run the
+   doctor: with `cloudState: "action"` its `archive-handoff-missing` fails when the section is missing. Once the paths below are
    staged, run `python3 .claude/skills/softure-doctor/scripts/context_state.py write --staged`
-   (it reads the index and stages `context/state.json`), then
+   (it reads the index and stages `context/state.json`; not with `--handoff`), then
    `python3 .claude/skills/softure-doctor/scripts/doctor.py`. Fix what this archive owns (this
    change's `change.md` stamp, its Progress, its index rows, the state) and re-run; name any other
    failure in the report without touching it. A project without the scripts installed skips this.
@@ -166,7 +169,7 @@ release)` / `done_code (waiting: owner step: <what>)`, never `waiting: owner che
 ## Inside a worktree
 
 Archive **on the change branch**, before the merge. `softure-worktree` passes `--handoff` (unless
-`worktree.cloudState` is `"branch"`): the branch never edits `roadmap.md`, because the roadmap
+`worktree.cloudState` is `"branch"`; with `"action"` it is implied even when a caller forgets it): the branch never edits `roadmap.md`, because the roadmap
 state lives on the main branch and is written only by `wt-roadmap.py`. Steps 3 and 4 then write
 one section at the end of the archived `change.md` (WORKFLOW §4), in this exact form:
 
@@ -229,8 +232,8 @@ row by row during the merge. Do not touch rows of other items.
       with `--handoff`, `roadmap.md` untouched and `## Roadmap handoff` written instead.
 - [ ] Open Manual items listed for the owner (manual mode), or none left but `(owner only: …)` ones,
       written as owner steps (`--auto`); deploy prerequisites under `## Before the next release`.
-- [ ] `context/state.json` regenerated from the index and staged, the doctor green on what this
-      archive owns (not with `--handoff`).
+- [ ] `context/state.json` regenerated from the index and staged (not with `--handoff`), the doctor green on
+      what this archive owns (`archive-handoff-missing` included).
 - [ ] No dangling links; one commit, conventional message, not pushed.
 
 ## Anti-patterns

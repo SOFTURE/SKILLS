@@ -618,6 +618,51 @@ class RoadmapSyncTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("FAIL roadmap-sync-missing .github/workflows", result.stdout)
 
+    def test_doctor_fails_on_the_pull_request_that_archives_without_a_handoff(self) -> None:
+        self.setup_main()
+        self.archive_on_branch("export-pages", "export-pages", None)
+        self.git("checkout", "-q", "export-pages")
+        on_branch = self.run_py(DOCTOR)
+        self.assertEqual(on_branch.returncode, 1, on_branch.stdout)
+        self.assertIn("FAIL archive-handoff-missing context/archive/2026-01-01-export-pages/change.md: WK-2 "
+                      "(context/foundation/roadmap.md)", on_branch.stdout)
+        # The sync refuses the very same row after the merge: the two agree.
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "merge export-pages", "export-pages")
+        self.git("push", "-q", "origin", "main")
+        sync = self.run_py(SCRIPT, "sync", "--push")
+        self.assertEqual(sync.returncode, 1, sync.stdout)
+        self.assertIn("has no `## Roadmap handoff`; the row stays as it is", sync.stdout + sync.stderr)
+
+    def test_doctor_passes_an_archive_with_a_handoff_and_a_settled_row_without_one(self) -> None:
+        self.setup_main()
+        self.archive_on_branch("search-titles", "search-titles", ["- Status: done"])
+        self.git("checkout", "-q", "search-titles")
+        # WK-3 is done: an older archive without the section (cloudState "branch" days) stays quiet.
+        self.write("context/archive/2025-12-01-old-item/change.md", change_md("old-item", "archived"))
+        result = self.run_py(DOCTOR)
+        self.assertNotIn("archive-handoff-missing", result.stdout)
+
+    def test_doctor_ignores_a_missing_handoff_outside_action_mode(self) -> None:
+        self.setup_main()
+        self.archive_on_branch("export-pages", "export-pages", None)
+        self.git("checkout", "-q", "export-pages")
+        self.write("context/workflow.json", json.dumps({"mode": "autonomous", "mainBranch": "main"}) + "\n")
+        result = self.run_py(DOCTOR)
+        self.assertNotIn("archive-handoff-missing", result.stdout)
+
+    def test_doctor_and_sync_read_a_handoff_line_the_same_way(self) -> None:
+        sys.path.insert(0, os.path.dirname(SCRIPT))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("wt_roadmap", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.HANDOFF_RE.pattern, context_state.HANDOFF_LINE_RE.pattern)
+        self.assertEqual(module.PLAIN_HANDOFF_RE.pattern, context_state.PLAIN_HANDOFF_LINE_RE.pattern)
+        self.assertEqual(module.PLAIN_HANDOFF_RE.flags, context_state.PLAIN_HANDOFF_LINE_RE.flags)
+        self.assertFalse(context_state.has_roadmap_handoff("## Roadmap handoff\n\n## Notes\n- **Status:** done\n"))
+        self.assertTrue(context_state.has_roadmap_handoff("## Roadmap handoff\n- **Done:** shipped\n"))
+
     def test_doctor_ignores_the_sync_outside_action_mode(self) -> None:
         self.setup_main(workflow=False)
         self.write("context/workflow.json", json.dumps({"mode": "autonomous", "mainBranch": "main"}) + "\n")
@@ -735,6 +780,30 @@ class RoadmapSyncTest(unittest.TestCase):
         self.assertTrue(tags, result.stdout)
         for major in tags:
             self.assertGreaterEqual(int(major), 5, result.stdout)
+
+    def test_installer_runs_npx_without_install_scripts(self) -> None:
+        """Both printed workflows fetch the pinned package with `--ignore-scripts` (#151); the doctor accepts that form
+        and notes the older one."""
+        self.setup_main(workflow=False)
+        result = self.run_installer()
+        npx = re.findall(r"npx [^\n]*", result.stdout)
+        self.assertTrue(any("roadmap-sync --push" in line for line in npx), result.stdout)
+        self.assertTrue(any(line.endswith("softure-skills doctor") for line in npx), result.stdout)
+        for line in npx:
+            if "--package" in line:
+                self.assertTrue(line.startswith("npx --yes --ignore-scripts --package @softure-ai/skills@"), line)
+        self.write(".github/workflows/roadmap-sync.yml", SYNC_WORKFLOW.replace(
+            "npx softure-skills roadmap-sync --push",
+            "npx --yes --ignore-scripts --package @softure-ai/skills@0.52.0 softure-skills roadmap-sync --push"))
+        clean = self.run_py(DOCTOR)
+        self.assertNotIn("ci-npx-install-scripts", clean.stdout)
+        self.assertNotIn("roadmap-sync-missing", clean.stdout)
+        self.write(".github/workflows/roadmap-sync.yml", SYNC_WORKFLOW.replace(
+            "npx softure-skills roadmap-sync --push",
+            "npx --yes --package @softure-ai/skills@0.51.1 softure-skills roadmap-sync --push"))
+        noted = self.run_py(DOCTOR)
+        self.assertIn("note ci-npx-install-scripts .github/workflows/roadmap-sync.yml", noted.stdout.replace("note  ", "note "))
+        self.assertNotIn("FAIL ci-npx-install-scripts", noted.stdout)
 
 
 if __name__ == "__main__":

@@ -35,7 +35,7 @@
           line. One commit, `context/state.json` included; a re-run commits nothing (wt_release.py).
 
 `sync` — the post-merge step of `worktree.cloudState: "action"`, run by the `roadmap-sync` workflow on every push
-          to the main branch (`npx --yes --package @softure-ai/skills@<version> softure-skills roadmap-sync --push`): every row of the active roadmap and of each
+          to the main branch (`npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills roadmap-sync --push`): every row of the active roadmap and of each
           queued roadmap (`foundation/roadmaps/roadmap-<name>.md`, settled in its own file) whose change is archived
           on the main branch but whose status is not yet `done`, `done_code`, `dropped` or `carried` gets the `done`
           edit from its `## Roadmap handoff`, and `context/state.json` is regenerated. One commit on top of

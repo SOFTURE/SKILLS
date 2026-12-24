@@ -83,9 +83,7 @@ const SYNC_STEP = (version) => [
   "        run: |",
   "          git config user.name \"github-actions[bot]\"",
   "          git config user.email \"41898282+github-actions[bot]@users.noreply.github.com\"",
-  `          npx --yes --package @softure-ai/skills@${version} softure-skills roadmap-sync --push`,
-  "        env:",
-  "          npm_config_ignore_scripts: \"true\"",
+  `          npx --yes --ignore-scripts --package @softure-ai/skills@${version} softure-skills roadmap-sync --push`,
 ];
 // Third-party actions in the workflows the installer prints are pinned to a full commit SHA, the release tag as a
 // comment: the roadmap-sync job holds a token that can push to the main branch, and a moved tag would run with it.
@@ -155,9 +153,7 @@ const CI_JOB_YAML = (version) => [
   "    runs-on: ubuntu-latest",
   "    steps:",
   `      - uses: ${CHECKOUT_ACTION}`,
-  `      - run: npx --yes --package @softure-ai/skills@${version} softure-skills doctor`,
-  "        env:",
-  "          npm_config_ignore_scripts: \"true\"  # run the doctor only, no install into the checkout",
+  `      - run: npx --yes --ignore-scripts --package @softure-ai/skills@${version} softure-skills doctor`,
 ].join("\n");
 // The trigger the workflow that holds the job needs: every pull request, and every push to the main branch (the
 // check run on the main branch's head is what readers look for). No paths filter, no condition.

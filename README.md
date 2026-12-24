@@ -48,9 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: npx --yes --package @softure-ai/skills@<version> softure-skills doctor
-        env:
-          npm_config_ignore_scripts: "true"
+      - run: npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills doctor
 ```
 
 It fails on drift in `context/` (a roadmap left after its archive, archived changes not stamped,
@@ -65,7 +63,7 @@ repository name into `context/workflow.json` → `project`, so the name no longe
 **Roadmap state written after the merge** (`worktree.cloudState: "action"`, WORKFLOW §2). Item pull requests
 never touch `context/foundation/roadmap.md` or `context/state.json`, so parallel pull requests stop conflicting on
 them and none needs a back-merge of the main branch for them. A `roadmap-sync` workflow (the installer prints it;
-the doctor fails with `roadmap-sync-missing` until one exists) runs `npx --yes --package @softure-ai/skills@<version> softure-skills roadmap-sync --push` on
+the doctor fails with `roadmap-sync-missing` until one exists) runs `npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills roadmap-sync --push` on
 every push to the main branch, one run at a time: every row whose change is archived there but not yet `done`
 gets the `done` edit from the archived handoff, `context/state.json` is regenerated, and one commit is pushed with
 the workflow's token. Then it starts the `context-doctor` workflow on that commit. Rolling it out: set
@@ -104,7 +102,7 @@ then fails on anything new, and the file only shrinks. The recommended path is t
 
 ## Many projects at once
 
-`softure-skills portfolio` (run as `npx --yes --package @softure-ai/skills@<version> softure-skills portfolio`, since it
+`softure-skills portfolio` (run as `npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills portfolio`, since it
 usually runs outside any project) is read-only: it reads `context/state.json` from the main branch of every
 listed repository (arguments, or `~/.config/softure/portfolio.json` outside any project) and prints one table:
 

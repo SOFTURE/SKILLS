@@ -38,7 +38,7 @@ backlog), §5.2 (closing a roadmap), §6 (Progress). Two scripts next to this fi
 
 ## When it runs
 
-- **CI of every adopting project**, documentation-only changes included: `npx --yes --package @softure-ai/skills@<version> softure-skills doctor` in a job
+- **CI of every adopting project**, documentation-only changes included: `npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills doctor` in a job
   named `context-doctor`, on `pull_request` and on `push` to the main branch, with no paths filter and no condition
   (the installer prints the workflow; WORKFLOW §12.2). The doctor fails with `ci-doctor-trigger` when that job misses
   pushes to `mainBranch` (no `push` trigger for it, a `paths`/`paths-ignore` filter, an `if:`): fix the workflow's
@@ -54,7 +54,7 @@ backlog), §5.2 (closing a roadmap), §6 (Progress). Two scripts next to this fi
 - **The package-update routine and `softure-code-review`:** `doctor --audit`. Every high or critical advisory is
   bumped (the routine) or a Critical finding (the review). It is not part of the default run or the
   `context-doctor` job: its answer depends on the registry, not on the commit. A project that wants it in CI adds a
-  job of its own (`npx --yes --package @softure-ai/skills@<version> softure-skills doctor --audit`).
+  job of its own (`npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills doctor --audit`).
 - **`softure-archive`** (on the main branch) and **`softure-roadmap`** (record, `--queue`, `--promote`,
   `--close`): `context_state.py write --staged` right before the commit, then `doctor.py`; each fixes
   what it owns and names the rest in its report.
@@ -80,6 +80,7 @@ Each problem is one line `FAIL <code> <path>: <what>`. Fix the file it names, ne
 | `owner-step-duplicate` | open owner steps of a live roadmap ask the same action, one entry per item. One owner action settles them all, so it is one entry listing the items: `- [ ] owner step: <action> (**XX-1**, **XX-2**)` (an `owner step (after release):` merges only with its like). Mechanical: `--fix` merges them, keeping the first entry's place and sub-items (WORKFLOW §12.1) |
 | `backlog-without-roadmap` | move live entries to a queued roadmap, then remove the folder |
 | `change-id-reused` | give the open change a unique id: rename its folder, its `change_id` and its roadmap row |
+| `archive-handoff-missing` | `cloudState: "action"` only: the archived change.md of a row that is not settled yet has no `## Roadmap handoff`, so the roadmap-sync workflow would fail after the merge. Add the section (WORKFLOW §4, `softure-archive --handoff`) in the same pull request |
 | `index-missing-file` | a real link (a markdown link, or a cell that is only a path in a file column) points at a missing file: fix or drop the row; a path mentioned in a description cell never fails |
 | `state-missing` / `state-stale` | `context_state.py write`, commit `context/state.json` |
 | `baseline-stale` | a baselined failure is fixed: `doctor.py --baseline` rewrites the file without it (commit it) |
@@ -87,6 +88,7 @@ Each problem is one line `FAIL <code> <path>: <what>`. Fix the file it names, ne
 | `workflow-shape` | a `workflow.json` key has the wrong shape: write `migrations` as `null` or `{ "dir": "<folder>", "pattern": "<regex>", "regenerate": "<script>" }` (a plain `"supabase/migrations"` becomes `{ "dir": "supabase/migrations" }`) |
 | `owner-entry-incomplete` | a note, not a failure: an open owner entry without a title, `why`, `steps` or `answers` (WORKFLOW §12.1.1), so an aggregator can only show it as a paragraph. `--sweep` lists each one under `incomplete`; complete them as below ("Complete the owner entries") |
 | `owner-entry-before-item` | a note, not a failure (autonomous mode only): an open owner entry names roadmap items that are not merged yet, so `state.json` lists it under `owner_queue_pending` (WORKFLOW §12.1). If the run can do the check after the deploy, move it into the item's done-when or plan and drop the entry; keep only a paid call, a secret or account, or a reserved taste call. An `owner step (after release):` is never noted: it waits for the release by design. Never hand-write a release entry: the `done_code` rows are status (`release_pending`) |
+| `ci-npx-install-scripts` | a note, not a failure: a workflow fetches a pinned `@softure-ai/<pkg>@<version>` with npx but without `--ignore-scripts`, so the install scripts of the dependencies npx resolves run in CI. Write `npx --yes --ignore-scripts --package …`, the form the installer prints |
 | `owner-entry-put-off` | a note, not a failure: an open `## Owner decisions and checks` entry that still carries `(later: #N)` (the settle shape before 0.37.0). Move the item to `roadmaps/roadmap-later.md` under a new ID and tick the entry `— later: #N → <new ID>` (WORKFLOW §8.6) |
 
 ## Mechanical repairs: `--fix`
