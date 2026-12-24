@@ -122,6 +122,8 @@ SETTLE_OWNER = {
                           "status that contradicts its row is mechanical: `doctor --fix --write`",
     "owner-step-duplicate": "mechanical: `doctor --fix --write` merges the steps into one entry listing the items",
     "backlog-without-roadmap": "move live entries to a queued roadmap, then remove the folder",
+    "archive-handoff-missing": "add the `## Roadmap handoff` section to the archived change.md (WORKFLOW.md §4), "
+                               "in the same pull request",
     "change-id-reused": "give the open change a unique id: rename its folder, its `change_id` and its roadmap row",
     "state-missing": "`npx --no softure-skills state`, commit context/state.json",
     "state-stale": "`npx --no softure-skills state`, commit context/state.json",

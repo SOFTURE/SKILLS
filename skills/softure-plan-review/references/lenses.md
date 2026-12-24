@@ -81,7 +81,7 @@ steps (WORKFLOW §14, rules 3 to 5). Otherwise the lens is PASS with "not applic
   use a deploy user without sudo, and leave sshd, Traefik and the firewall alone (a documented drop-in
   at most)?
 - Is every command given to the owner copied from the README of the pinned package version? Outside an
-  app, is it the scoped, pinned `npx --yes --package @softure-ai/<pkg>@<version> <bin>` form?
+  app, is it the scoped, pinned `npx --yes --ignore-scripts --package @softure-ai/<pkg>@<version> <bin>` form?
 - Does every real run on a server have a `--check` step before it, with what a clean check looks like?
 - Does the post-deploy verify check only paths that answer without a login? Is every public path the
   plan adds or moves (health, OAuth, MCP, unsubscribe, webhooks) in the Access bypass list and in the

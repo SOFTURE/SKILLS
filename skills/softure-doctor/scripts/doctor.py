@@ -57,6 +57,9 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
   roadmap-sync-missing            `worktree.cloudState` is "action" but no workflow under .github/workflows/ runs
                                   `softure-skills roadmap-sync` on pushes to the main branch, so nothing marks
                                   merged items done
+  archive-handoff-missing         `worktree.cloudState` is "action" and an archived change.md whose `roadmap_item`
+                                  names a row that is not settled yet has no `## Roadmap handoff`; the roadmap-sync
+                                  workflow would leave the row as it is and fail on the main branch after the merge
   roadmap-sync-push               `worktree.syncPush` is not "token" or "deploy-key", or it is "deploy-key" (a main
                                   branch that requires checks) and the sync workflow never reads the secret
                                   ROADMAP_SYNC_DEPLOY_KEY, so its push is refused
@@ -65,6 +68,8 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
                                   push to `mainBranch` (no `push` trigger for it, a `paths`/`paths-ignore` filter, an
                                   `if:` on the job), so the main branch's head has no `context-doctor` check run;
                                   see ci_config.py (a project without the job gets the installer's notice instead)
+  ci-npx-install-scripts          (a note, not a failure) a workflow under .github/workflows/ that fetches a pinned
+                                  `@softure-ai/<pkg>@<version>` with npx but without `--ignore-scripts`
   owner-entry-put-off             (a note, not a failure) an open owner entry that still carries `(later: #N)`;
                                   a "later" answer moves the item to roadmaps/roadmap-later.md (WORKFLOW.md §8.6)
   owner-entry-incomplete          (a note, not a failure; `--sweep` lists each one) an owner-queue entry without a
@@ -110,7 +115,8 @@ import ci_config  # noqa: E402
 import dependency_audit  # noqa: E402
 from context_state import (  # noqa: E402
     ARCHIVE_ROADMAPS_DIR, CHANGES_DIR, OWNER_SECTION, QUEUED_DIR, RELEASE_SECTION, ROADMAP_PATH, STATE_PATH,
-    TITLE_MAX, WORKFLOW_PATH, FsReader, build_state, carried_rows, carried_unknown_message, frontmatter, merge_owner_steps, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
+    TITLE_MAX, WORKFLOW_PATH, FsReader, build_state, carried_rows, carried_unknown_message, frontmatter, has_roadmap_handoff,
+    live_roadmap_files, merge_owner_steps, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
     read_workflow, sections, settled_carried_status,
     staleness,
 )
@@ -661,8 +667,62 @@ def check_roadmap_sync(reader) -> list[Finding]:
         if SYNC_COMMAND_RE.search(text):
             return check_sync_push(reader, path, text)
     return [Finding("roadmap-sync-missing", ".github/workflows",
-                    'worktree.cloudState is "action" but no workflow runs `npx --yes --package @softure-ai/skills@<version> softure-skills roadmap-sync --push` '
+                    'worktree.cloudState is "action" but no workflow runs `npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills roadmap-sync --push` '
                     "on pushes to the main branch; add the one the installer prints (WORKFLOW.md §2)")]
+
+
+NPX_PACKAGE_RE = re.compile(r"npx((?:\s+-[-\w=]+)*)\s+--package[\s=]+@softure-ai/\S+")
+
+
+def check_npx_scripts(reader) -> list[Finding]:
+    """`ci-npx-install-scripts` (a note): a workflow that fetches a pinned `@softure-ai/*` package with npx but without
+    `--ignore-scripts`, so the install scripts of the dependency versions npx resolves run in CI."""
+    findings: list[Finding] = []
+    for name, is_dir in reader.listdir(".github/workflows"):
+        if is_dir or not re.search(r"\.ya?ml$", name):
+            continue
+        path = f".github/workflows/{name}"
+        for match in NPX_PACKAGE_RE.finditer(reader.read(path) or ""):
+            if "--ignore-scripts" not in match.group(1).split():
+                findings.append(Finding(
+                    "ci-npx-install-scripts", path,
+                    f"`{match.group(0)}` runs install scripts in CI; write `npx --yes --ignore-scripts --package …` "
+                    "(the form the installer prints, WORKFLOW.md §12.2)", severity="note"))
+    return findings
+
+
+def check_archive_handoffs(reader) -> list[Finding]:
+    """`archive-handoff-missing`: with cloudState "action", an archived change whose open row the roadmap-sync
+    workflow would refuse to settle because its change.md has no `## Roadmap handoff` (WORKFLOW.md §2, §4).
+
+    The same rows `wt-roadmap.py sync` settles: a row of a live roadmap whose change is archived and whose status is
+    not done, done_code, dropped or carried, and whose archived change.md names that row in `roadmap_item`. A change
+    archived on its branch shows up here on the pull request, before the merge that would turn the sync red. Rows
+    already settled (older archives of cloudState "branch") stay quiet.
+    """
+    if not synced_by_action(reader):
+        return []
+    archived: dict[str, list[str]] = {}
+    for name, is_dir in reader.listdir(ARCHIVE_DIR):
+        match = ARCHIVED_FOLDER_RE.match(name)
+        if is_dir and match:
+            archived.setdefault(match["cid"], []).append(f"{ARCHIVE_DIR}/{name}")
+    findings: list[Finding] = []
+    for path in live_roadmap_files(reader):
+        for row in roadmap_rows(reader.read(path) or ""):
+            folders = archived.get(row.get("change_id") or "", [])
+            if len(folders) != 1 or row["status"] in CLOSED_STATUSES:
+                continue
+            change_path = f"{folders[0]}/change.md"
+            change = reader.read(change_path)
+            if change is None or frontmatter(change).get("roadmap_item") != row["id"] or has_roadmap_handoff(change):
+                continue
+            findings.append(Finding(
+                "archive-handoff-missing", change_path,
+                f"{row['id']} ({path}) is archived without a `## Roadmap handoff`, so the roadmap-sync workflow "
+                "leaves its row as it is and fails after the merge; add the section (`softure-archive --handoff`, "
+                "WORKFLOW.md §4) to this change.md before the merge"))
+    return findings
 
 
 MIGRATIONS_SHAPE = '`null` or { "dir": "<folder>", "pattern": "<regex>", "regenerate": "<script>" }'
@@ -840,7 +900,7 @@ def run_checks(reader, root: str | None = None, baseline: bool = True, strict_st
     for check in (check_main_roadmap, check_archived_changes, check_archived_roadmaps,
                   check_queued_and_backlog, check_carried_targets, check_reused_change_ids, check_roadmap_shape, check_indexes, check_ci,
                   check_owner_step_duplicates, check_put_off_entries, check_incomplete_entries, check_entries_before_items, check_roadmap_sync,
-                  check_workflow_shape):
+                  check_archive_handoffs, check_npx_scripts, check_workflow_shape):
         findings += check(reader)
     findings += check_state(reader, root, strict_state)
     return apply_baseline(reader, findings) if baseline else findings

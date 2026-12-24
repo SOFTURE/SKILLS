@@ -143,7 +143,7 @@ Required keys and the ones init writes by default:
 ```
 
 `mode` is `"manual"` or `"autonomous"` (step 4). After writing it, run the installer once
-(`npx --yes --package @softure-ai/skills@<version> softure-skills`, or `node node_modules/@softure-ai/skills/scripts/install.mjs` when the package
+(`npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills`, or `node node_modules/@softure-ai/skills/scripts/install.mjs` when the package
 is installed) so the `AGENTS.md` block carries that mode's rules, and list it in the report.
 `migrations` is either `null` or `{ "dir", "pattern", "regenerate" }`. Keep `release.owner: true`
 unless the user explicitly says otherwise. Skills never release or deploy on their own.

@@ -82,7 +82,7 @@ or languages.
                                     // at once (default; branches never edit roadmap.md, so merging <main> in never conflicts
                                     // on it); "branch" commits them on the session branch only, <main> changes only by the merge;
                                     // "action": no session writes roadmap.md or context/state.json; the `roadmap-sync` workflow
-                                    // (`npx --yes --package @softure-ai/skills@<version> softure-skills roadmap-sync --push` on every push to <main>, one run at a time)
+                                    // (`npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills roadmap-sync --push` on every push to <main>, one run at a time)
                                     // marks each merged item done from its archived handoff (rows of the active roadmap and of
                                     // every queued foundation/roadmaps/roadmap-<name>.md, each in its own file) and
                                     // regenerates the state on <main>,
@@ -189,13 +189,14 @@ removes both costs: sessions push only their own branches, and a workflow writes
 each merge (the installer prints it; the doctor's `roadmap-sync-missing` fails without it). The workflow settles a row
 only when the archived change is that row's: its change.md names the row's ID in `roadmap_item`, carries a
 `## Roadmap handoff`, and no open folder in `changes/` or `backlog/` has the same id; otherwise the row stays as it is
-and the run reports the reused or unlinked change id (exit 1). A `<main>` that requires
+and the run reports the reused or unlinked change id (exit 1). The doctor's `archive-handoff-missing` fails on the pull
+request that archives a change without the section, before that merge. A `<main>` that requires
 status checks refuses the workflow token's push, so such a project sets `worktree.syncPush: "deploy-key"`: the workflow
 pushes with a write deploy key and the ruleset lists "Deploy keys" as a bypass actor (the doctor's `roadmap-sync-push`
 fails while the workflow does not read the key). Stages are then not
 visible on `<main>` between the claim and the merge: the coordinator's thread list carries them. Run CI on pull requests, on the main branch or on demand, skip
 the gates for changes that touch only documents, and cancel superseded runs (`concurrency`). The one step that
-does run on documentation-only changes is `npx --yes --package @softure-ai/skills@<version> softure-skills doctor` (§12): it takes seconds and checks exactly
+does run on documentation-only changes is `npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills doctor` (§12): it takes seconds and checks exactly
 the files those changes edit.
 
 ## 3. Artifacts
@@ -1123,11 +1124,13 @@ its own `change.md` without touching `state.json`, and stays green.
 | `roadmap-item-shape` | a live roadmap (`roadmap.md`, `roadmaps/roadmap-*.md`) that apps reading it cannot parse (§5): item blocks but no at-a-glance row, an item block whose ID has no row, a row status outside the vocabulary, an item block whose `Status` contradicts its row, or an item block without a title; a row without an item block passes |
 | `backlog-without-roadmap` | `backlog/roadmap-<slug>/` without `roadmaps/roadmap-<slug>.md` (or the promoted main roadmap) |
 | `change-id-reused` | an open change (`changes/<id>/` or `backlog/<slug>/<id>/`) whose id an archived change (`archive/<date>-<id>/`) already uses; the roadmap sync would settle it from the old archive |
+| `archive-handoff-missing` | `worktree.cloudState: "action"`: an archived `change.md` whose `roadmap_item` names a row of a live roadmap that is not `done`, `done_code`, dropped or carried, without a `## Roadmap handoff` (§4); the roadmap sync would leave the row as it is and fail on `<main>` after the merge, so the pull request fails first |
 | `index-missing-file` | a table row of a `README.md` or `INDEX.md` under `context/` that links a missing file: a markdown link, or a cell that is only a path in a file column (`File`, `Path`, `Document`, `Link`); a path mentioned in a description cell is not a link |
 | `state-missing` | `context/state.json` is gone although git history holds it |
 | `state-stale` | `context/state.json` does not match the markdown |
 | `baseline-stale` | `context/doctor-baseline.json` lists a failure that no longer occurs (remove it), or is unreadable |
 | `ci-doctor-trigger` | a workflow's `context-doctor` job does not run on every push to `mainBranch` (no `push` trigger for it, a `paths`/`paths-ignore` filter, an `if:` on the job), so the main branch's head has no check run; never baselined |
+| `ci-npx-install-scripts` | a note, not a failure: a workflow fetches a pinned `@softure-ai/<pkg>@<version>` with npx but without `--ignore-scripts`, so the install scripts of the dependencies npx resolves run in CI |
 | `workflow-shape` | `context/workflow.json` is not a JSON object, or a key the scripts read has the wrong shape: `migrations` must be `null` or `{ "dir", "pattern", "regenerate" }` with a non-empty `dir` (a plain string stops `wt-merge-check` and `wt-status`) |
 
 **Required checks.** `npx --no softure-skills doctor --protection` asks the forge, read-only through `gh`, whether a pull
@@ -1228,10 +1231,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: npx --yes --package @softure-ai/skills@<version> softure-skills doctor
-        env:
-          npm_config_ignore_scripts: "true"  # run the doctor only, no install into the checkout
+      - run: npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills doctor
 ```
+
+`--ignore-scripts` keeps the install scripts of the dependencies npx resolves out of CI, here and in the
+`roadmap-sync` workflow (whose token can push to `<main>`); a guard such as `findUnpinnedNpx` of
+`@softure-ai/deploy/testing` passes both files as the installer prints them. The doctor notes a pinned npx fetch of
+`@softure-ai/…` without the flag as `ci-npx-install-scripts`.
 
 `softure-archive` and `softure-roadmap --close` run the doctor before their commit and fix what they own.
 
@@ -1248,7 +1254,7 @@ It is usually run outside any one project, so it is always started from the scop
 package of that name from the registry, which anyone could publish):
 
 ```bash
-P="npx --yes --package @softure-ai/skills@<version> softure-skills"
+P="npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills"
 $P portfolio acme/shop ~/code/api      # or list them in ~/.config/softure/portfolio.json
 $P portfolio --owner                   # only the owner queue, oldest first
 $P portfolio --json                    # the same data for another tool
@@ -1370,7 +1376,7 @@ apps may depend on, and the owner has to undo it.
    any change to what they share.
 3. **Only verified commands.** Every command given to the owner is copied from the README of the pinned package
    version (`node_modules/@softure-ai/<pkg>/README.md` at the version in the lockfile), never from memory. Outside an
-   app's checkout it uses the scoped, pinned form `npx --yes --package @softure-ai/<pkg>@<version> <bin> …`; a bare
+   app's checkout it uses the scoped, pinned form `npx --yes --ignore-scripts --package @softure-ai/<pkg>@<version> <bin> …`; a bare
    `npx <bin>` resolves to no package there. The agent ran it itself with `--check` (or `--help` where there is no
    check mode) wherever it can reach the target, and says when it could not.
 4. **`--check` before every real run.** Every step that changes a server runs with `--check` first; its output is
