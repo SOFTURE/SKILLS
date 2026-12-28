@@ -57,8 +57,10 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
   state-written-on-branch         `worktree.cloudState` is "action" and the pull request (or the branch, against
                                   `--base <ref>`) changes context/state.json; the roadmap-sync workflow writes it on
                                   the main branch after the merge, so a branch copy only conflicts with the sync
-                                  commits. Checked in a GitHub Actions `pull_request` run (against the base branch)
-                                  or with `--base <ref>`; restore the file from the main branch
+                                  commits. Checked in a GitHub Actions `pull_request` run (against the merge
+                                  commit's first parent, the base tip; a run that cannot read it fails, so give the
+                                  checkout `fetch-depth: 2`) or with `--base <ref>` (a note when the ref or its
+                                  merge base is missing); restore the file from the main branch
   roadmap-sync-missing            `worktree.cloudState` is "action" but no workflow under .github/workflows/ runs
                                   `softure-skills roadmap-sync` on pushes to the main branch, so nothing marks
                                   merged items done
@@ -73,6 +75,9 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
                                   push to `mainBranch` (no `push` trigger for it, a `paths`/`paths-ignore` filter, an
                                   `if:` on the job), so the main branch's head has no `context-doctor` check run;
                                   see ci_config.py (a project without the job gets the installer's notice instead)
+  ci-doctor-checkout-depth        `worktree.cloudState` is "action" and the `context-doctor` job's `actions/checkout`
+                                  fetches one commit (no `fetch-depth`, or 1): a pull-request run then cannot read
+                                  the base tip for `state-written-on-branch`; set `fetch-depth: 2`
   ci-npx-install-scripts          (a note, not a failure) a workflow under .github/workflows/ that fetches a pinned
                                   `@softure-ai/<pkg>@<version>` with npx but without `--ignore-scripts`
   owner-entry-put-off             (a note, not a failure) an open owner entry that still carries `(later: #N)`;
@@ -791,25 +796,66 @@ def _parents(root: str, commit: str) -> list[str]:
     return [line.split()[1] for line in shown.stdout.splitlines() if line.startswith("parent ")]
 
 
+def is_pull_request_run(env: dict | None = None) -> bool:
+    """A GitHub Actions run of a pull-request event: HEAD is GitHub's merge commit."""
+    env = os.environ if env is None else env
+    return env.get("GITHUB_ACTIONS") == "true" and env.get("GITHUB_EVENT_NAME") in PULL_REQUEST_EVENTS
+
+
 def pull_request_base(env: dict | None = None) -> str | None:
     """The base branch of a GitHub Actions pull-request run (`GITHUB_BASE_REF`), else None."""
     env = os.environ if env is None else env
-    if env.get("GITHUB_ACTIONS") != "true" or env.get("GITHUB_EVENT_NAME") not in PULL_REQUEST_EVENTS:
+    if not is_pull_request_run(env):
         return None
     return env.get("GITHUB_BASE_REF") or None
+
+
+def _fetch(root: str, *refspecs: str) -> str:
+    """Fetch at depth 1 from origin; the error text when it fails, else ""."""
+    done = _git(root, "fetch", "--quiet", "--no-tags", "--depth=1", "origin", *refspecs)
+    if done.returncode == 0:
+        return ""
+    return " ".join(done.stderr.split()) or f"git fetch exited {done.returncode}"
+
+
+def merge_commit_base(root: str, ref: str | None = None, fetch: bool = False) -> tuple[str | None, str]:
+    """(the base tip, why not) for a pull-request run, whose HEAD is GitHub's merge commit.
+
+    The merge commit's first parent is the base branch's tip when GitHub built it, so the merge commit's tree differs
+    from that parent exactly by the pull request, whatever the base branch did since and whether or not `ref`
+    resolves. The parent is named in the commit object, which a depth-1 checkout holds; its tree needs
+    `fetch-depth: 2`. Without it, `fetch` tries to fetch the parent (or the base branch) at depth 1, which needs
+    credentials in a private repository. The reason is "" when the tip is returned.
+    """
+    head = _commit(root, "HEAD")
+    if head is None:
+        return None, "HEAD is not a commit"
+    parents = _parents(root, head)
+    if len(parents) != 2:
+        return None, "HEAD is not a merge commit (check out the pull request's merge commit, the default)"
+    tip = parents[0]
+    if _commit(root, tip):
+        return tip, ""
+    if not fetch:
+        return None, f"the base tip {tip[:12]} is not in the checkout"
+    error = _fetch(root, tip)
+    if error and ref:
+        error = _fetch(root, f"+refs/heads/{ref}:refs/remotes/origin/{ref}") or error
+    if _commit(root, tip):
+        return tip, ""
+    return None, (f"the base tip {tip[:12]} is not in the depth-1 checkout and fetching it failed"
+                  + (f" ({error})" if error else " (the base branch has moved on)"))
 
 
 def branch_base(root: str, ref: str, fetch: bool = False) -> str | None:
     """The commit the branch's own changes are measured from: where it left `ref` (the merge base).
 
-    A pull-request run checks out GitHub's merge commit with depth 1: its first parent is the base branch's tip, so
-    the tree of that merge commit differs from the tip exactly by the pull request. With `fetch`, a base branch the
-    checkout does not hold is fetched (depth 1) first. None when it cannot be told.
+    With `fetch`, a base branch the checkout does not hold is fetched (depth 1) first. None when it cannot be told.
+    A pull-request run uses `merge_commit_base` instead.
     """
     tip = _commit(root, ref) or _commit(root, f"origin/{ref}")
     if tip is None and fetch:
-        _git(root, "fetch", "--quiet", "--no-tags", "--depth=1", "origin",
-             f"+refs/heads/{ref}:refs/remotes/origin/{ref}")
+        _fetch(root, f"+refs/heads/{ref}:refs/remotes/origin/{ref}")
         tip = _commit(root, f"origin/{ref}")
     if tip is None:
         return None
@@ -823,31 +869,54 @@ def branch_base(root: str, ref: str, fetch: bool = False) -> str | None:
     return found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else None
 
 
-def check_state_on_branch(reader, root: str | None, base: str | None, fetch: bool = False) -> list[Finding]:
+SHALLOW_FIX = ("give the `context-doctor` job's checkout `fetch-depth: 2` (WORKFLOW.md §12.2), so the merge commit's "
+               "first parent, the base tip, is in the checkout")
+
+
+def check_state_on_branch(reader, root: str | None, base: str | None, fetch: bool = False,
+                          pull_request: bool = False) -> list[Finding]:
     """`state-written-on-branch`: with cloudState "action" the roadmap-sync workflow writes context/state.json on
     the main branch after every merge, so a pull request that changes it only conflicts with the sync commits
-    (WORKFLOW.md §2, §12.1). Measured against where the branch left `base`, working tree included."""
-    if not base or not root or not synced_by_action(reader):
+    (WORKFLOW.md §2, §12.1). Measured against where the branch left `base`, working tree included.
+
+    In a GitHub Actions pull-request run (`pull_request`, without `--base`) it is measured against the merge commit's
+    first parent, and a run that cannot measure it fails: a gate that passes without looking enforces nothing."""
+    if not root or not synced_by_action(reader) or not (base or pull_request):
         return []
-    start = branch_base(root, base, fetch)
-    if start is None:
-        return [Finding("state-written-on-branch", STATE_PATH,
-                        f"cannot tell what this branch changed against `{base}` (the ref or its merge base is "
-                        "missing; a shallow checkout needs the base branch)", severity="note")]
+    against = f"`{base}`" if base else "the base branch"
+    if pull_request:
+        start, why = merge_commit_base(root, base, fetch)
+        if start is None:
+            return [Finding("state-written-on-branch", STATE_PATH,
+                            f"cannot tell what this pull request changed against {against}: {why}; {SHALLOW_FIX}")]
+    else:
+        start = branch_base(root, base, fetch)
+        if start is None:
+            return [Finding("state-written-on-branch", STATE_PATH,
+                            f"cannot tell what this branch changed against {against} (the ref or its merge base is "
+                            "missing; a shallow checkout needs the base branch)", severity="note")]
     changed = _git(root, "diff", "--name-only", start, "--", STATE_PATH)
     if changed.returncode != 0 or not changed.stdout.strip():
         return []
     return [Finding("state-written-on-branch", STATE_PATH,
                     f'worktree.cloudState is "action": the roadmap-sync workflow writes this file on the main branch '
-                    f"after the merge, so the branch must not change it (against `{base}`); restore it "
+                    f"after the merge, so the branch must not change it (against {against}); restore it "
                     f"(`git checkout {start[:12]} -- {STATE_PATH}`) and commit (WORKFLOW.md §12.1)")]
 
 
 def check_ci(reader) -> list[Finding]:
-    """The `context-doctor` job must run on every push to the main branch: readers look for its check run there."""
+    """The `context-doctor` job must run on every push to the main branch: readers look for its check run there.
+    With cloudState "action" its checkout must also hold the merge commit's first parent (`fetch-depth: 2`)."""
     branches = ci_config.main_branches_from(reader)
-    return [Finding("ci-doctor-trigger", path, f"{'; '.join(found)}; {ci_config.fix_text(branches[0])}")
-            for path, found in ci_config.check(reader, branches)]
+    findings = [Finding("ci-doctor-trigger", path, f"{'; '.join(found)}; {ci_config.fix_text(branches[0])}")
+                for path, found in ci_config.check(reader, branches)]
+    if synced_by_action(reader):
+        findings += [Finding("ci-doctor-checkout-depth", path,
+                             f"the job `{'`, `'.join(jobs)}` checks out one commit, so a pull-request run cannot "
+                             f"measure `state-written-on-branch` and fails; add `with: fetch-depth: 2` to its "
+                             f"`actions/checkout` step (WORKFLOW.md §12.2)")
+                     for path, jobs in ci_config.check_depth(reader)]
+    return findings
 
 
 # An owner entry the project still keeps open after a "later" answer, the shape WORKFLOW §8.6 used before 0.37.0.
@@ -958,11 +1027,12 @@ def check_entries_before_items(reader) -> list[Finding]:
 
 
 def run_checks(reader, root: str | None = None, baseline: bool = True, strict_state: bool = False,
-               base: str | None = None, fetch_base: bool = False) -> list[Finding]:
+               base: str | None = None, fetch_base: bool = False, pull_request: bool = False) -> list[Finding]:
     """Every finding for the project `reader` sees. `root` (a git checkout) enables the history check.
 
-    `base` (a branch or ref) enables the branch check `state-written-on-branch`; `fetch_base` lets it fetch a base
-    branch the checkout does not hold (a CI pull-request run).
+    `base` (a branch or ref) enables the branch check `state-written-on-branch`; `pull_request` (a GitHub Actions
+    pull-request run) checks it against the merge commit's first parent, and `fetch_base` lets it fetch what the
+    checkout does not hold.
 
     With `baseline` (the default) a failure listed in context/doctor-baseline.json is reported with severity
     `baselined` instead of `fail`, and a listed failure that no longer occurs is a `baseline-stale` failure.
@@ -976,7 +1046,7 @@ def run_checks(reader, root: str | None = None, baseline: bool = True, strict_st
                   check_archive_handoffs, check_npx_scripts, check_workflow_shape):
         findings += check(reader)
     findings += check_state(reader, root, strict_state)
-    findings += check_state_on_branch(reader, root, base, fetch_base)
+    findings += check_state_on_branch(reader, root, base, fetch_base, pull_request)
     return apply_baseline(reader, findings) if baseline else findings
 
 
@@ -1279,9 +1349,9 @@ def main(argv: list[str] | None = None) -> int:
         return run_sweep(reader, root, git_root, as_json, use_forge=not no_forge)
     if do_baseline:
         return run_baseline(reader, root, git_root)
-    ci_base = None if base else pull_request_base()
-    findings = run_checks(reader, git_root, strict_state=strict_state, base=base or ci_base,
-                          fetch_base=bool(ci_base))
+    in_pull_request = not base and is_pull_request_run()
+    findings = run_checks(reader, git_root, strict_state=strict_state, base=base or pull_request_base(),
+                          fetch_base=in_pull_request, pull_request=in_pull_request)
     failures = [f for f in findings if f.severity == "fail"]
     if as_json:
         print(json.dumps({"root": root, "failures": [f.as_dict() for f in failures],

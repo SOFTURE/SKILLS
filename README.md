@@ -48,6 +48,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2  # the merge commit and its base tip: state-written-on-branch reads the pull request's diff
       - run: npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills doctor
 ```
 

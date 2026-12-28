@@ -125,7 +125,8 @@ step 6.
   `npx --no softure-skills state` in this routine is a check, not a commit: run it, then put the file back
   (`git checkout origin/<mainBranch> -- context/state.json`) and never commit it or the regenerated roadmap; the
   doctor notes `state-stale` (expected in that mode) and fails `state-written-on-branch` when the pull request
-  changes the file. The owner-entry sweep below still edits the markdown sources (roadmap owner lines, `workflow.json`),
+  changes the file. The `context-doctor` job's checkout needs `fetch-depth: 2` there (`ci-doctor-checkout-depth`):
+  add it in the bump pull request when the doctor names the workflow. The owner-entry sweep below still edits the markdown sources (roadmap owner lines, `workflow.json`),
   which is what the sync reads.
   Then `npx --no softure-skills doctor --sweep --json`: every entry under `incomplete` (an open owner entry without
   a title, `why`, `steps` or `answers`, WORKFLOW §12.1.1) is completed in the same pull request as the doctor

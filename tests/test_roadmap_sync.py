@@ -680,6 +680,78 @@ class RoadmapSyncTest(unittest.TestCase):
                     self.assertNotIn("state-written-on-branch", result.stdout)
                     self.assertEqual(result.returncode, 0, result.stdout)
 
+    def pull_request_checkout(self, branch: str, depth: int, move_base: bool = False) -> str:
+        """GitHub's pull-request checkout of `branch`: its merge commit at `depth`, from an origin the run cannot
+        fetch from afterwards (a private repository checked out with `persist-credentials: false`). With
+        `move_base` the base branch moves on after GitHub built the merge commit."""
+        self.git("checkout", "-q", "--detach", "main")
+        self.git("merge", "-q", "--no-ff", "-m", f"Merge {branch} into main", branch)
+        self.git("push", "-q", "origin", f"HEAD:refs/pull/{branch}/merge")
+        self.git("checkout", "-q", "main")
+        if move_base:
+            self.write(f"src/later-{branch}.txt", "a later commit on main\n")
+            self.git("add", "-A")
+            self.git("commit", "-q", "-m", "later on main")
+            self.git("push", "-q", "origin", "main")
+        clone = os.path.join(self._tmp.name, f"ci-{branch}-{depth}")
+        os.makedirs(clone)
+        self.git("init", "-q", cwd=clone)
+        self.git("remote", "add", "origin", "file://" + self.origin, cwd=clone)
+        self.git("fetch", "-q", f"--depth={depth}", "origin", f"refs/pull/{branch}/merge", cwd=clone)
+        self.git("checkout", "-q", "FETCH_HEAD", cwd=clone)
+        self.git("remote", "set-url", "origin", "file://" + os.path.join(self._tmp.name, "no-access.git"), cwd=clone)
+        return clone
+
+    def test_doctor_fails_a_depth_1_pull_request_run_that_cannot_read_the_base(self) -> None:
+        """The note of 0.54.0 passed this run green; a gate that cannot look now fails and names the fix (#158)."""
+        self.setup_main()
+        self.archive_on_branch("item", "search-titles", ["- **Status:** done"])
+        clone = self.pull_request_checkout("item", depth=1)
+        result = self.run_py(DOCTOR, extra=self.ci_env(), cwd=clone)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL state-written-on-branch context/state.json: cannot tell what this pull request changed",
+                      result.stdout)
+        self.assertIn("fetch-depth: 2", result.stdout)
+        self.assertIn("fetching it failed (", result.stdout, "the fetch error is reported")
+        local = self.run_py(DOCTOR, "--base", "main", cwd=clone)
+        self.assertNotIn("FAIL state-written-on-branch", local.stdout, "a local --base run keeps the note")
+
+    def test_doctor_reads_the_merge_parent_in_a_depth_2_run_without_fetching(self) -> None:
+        """`fetch-depth: 2` holds the base tip; no credentials, no base ref, and a base that moved on since."""
+        self.setup_main()
+        self.commit_state_on_branch("bump")
+        self.git("checkout", "-q", "main")
+        self.archive_on_branch("item", "search-titles", ["- **Status:** done"])
+        for branch, touch_state in (("bump", True), ("item", False)):
+            with self.subTest(branch=branch):
+                clone = self.pull_request_checkout(branch, depth=2, move_base=True)
+                env = {**self.ci_env(), "GITHUB_BASE_REF": ""}
+                result = self.run_py(DOCTOR, extra=env, cwd=clone)
+                if touch_state:
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("FAIL state-written-on-branch context/state.json: worktree.cloudState", result.stdout)
+                else:
+                    self.assertNotIn("state-written-on-branch", result.stdout)
+                    self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_doctor_asks_for_fetch_depth_2_on_the_doctor_checkout_in_action_mode(self) -> None:
+        self.setup_main()
+        job = ("on:\n  pull_request:\n  push:\n    branches: [main]\njobs:\n  context-doctor:\n"
+               "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@abc # v7.0.1\n{with}"
+               "      - run: npx --yes --ignore-scripts --package @softure-ai/skills@0.55.0 softure-skills doctor\n")
+        for with_block, flagged in (("", True), ("        with:\n          persist-credentials: false\n", True),
+                                    ("        with:\n          fetch-depth: 1\n", True),
+                                    ("        with:\n          fetch-depth: 2\n", False),
+                                    ("        with:\n          fetch-depth: 0\n", False)):
+            with self.subTest(with_block=with_block):
+                self.write(".github/workflows/doctor.yml", job.format(**{"with": with_block}))
+                result = self.run_py(DOCTOR)
+                found = "FAIL ci-doctor-checkout-depth .github/workflows/doctor.yml" in result.stdout
+                self.assertEqual(found, flagged, result.stdout)
+        self.write(".github/workflows/doctor.yml", job.format(**{"with": ""}))
+        self.write("context/workflow.json", json.dumps({"mode": "autonomous", "mainBranch": "main"}) + "\n")
+        self.assertNotIn("ci-doctor-checkout-depth", self.run_py(DOCTOR).stdout, "other modes are not checked")
+
     def test_doctor_ignores_a_branch_state_outside_action_mode_and_on_a_push_run(self) -> None:
         self.setup_main()
         self.commit_state_on_branch("bump")

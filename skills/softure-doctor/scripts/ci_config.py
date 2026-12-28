@@ -308,6 +308,43 @@ def problems(text: str, main_branches: tuple[str, ...]) -> list[str] | None:
     return found
 
 
+def shallow_checkouts(text: str) -> list[str]:
+    """The `context-doctor` jobs whose `actions/checkout` step fetches one commit (no `fetch-depth`, or 1).
+
+    In a pull-request run HEAD is GitHub's merge commit; the doctor measures the pull request against its first
+    parent, the base tip, whose tree a depth-1 checkout does not hold (`state-written-on-branch`, cloudState
+    "action"). `fetch-depth: 2` holds it; 0 (all history) does too. An expression is taken as set."""
+    try:
+        document = load(text)
+    except (YamlError, IndexError):
+        return []
+    found = []
+    for job_id, job in doctor_jobs(document):
+        steps = job.get("steps")
+        for step in steps if isinstance(steps, list) else []:
+            if not isinstance(step, dict) or not str(step.get("uses") or "").startswith("actions/checkout@"):
+                continue
+            options = step.get("with") if isinstance(step.get("with"), dict) else {}
+            depth = str(options.get("fetch-depth", "1")).strip()
+            if depth in ("1", ""):
+                found.append(job_id)
+            break
+    return found
+
+
+def check_depth(reader) -> list[tuple[str, list[str]]]:
+    """(workflow path, job ids) for every workflow whose `context-doctor` checkout is depth 1."""
+    out = []
+    for name, is_dir in reader.listdir(WORKFLOWS_DIR):
+        if is_dir or not re.search(r"\.ya?ml$", name):
+            continue
+        path = f"{WORKFLOWS_DIR}/{name}"
+        jobs = shallow_checkouts(reader.read(path) or "")
+        if jobs:
+            out.append((path, jobs))
+    return out
+
+
 def main_branches(root: str, explicit: str | None = None) -> tuple[str, ...]:
     if explicit:
         return (explicit,)
