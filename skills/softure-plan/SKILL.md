@@ -163,6 +163,11 @@ alone.
    a performance budget with a number, a state change whose obvious order is wrong. One to
    three sentences each. No templated bullets: a plan without this block is not incomplete.
 
+   When the change's intent is speed or cost, the plan names the budget it serves (a number), the
+   measurement before (command, data size, machine), and the count guard that will hold the result
+   (statements, payload bytes, units of work; never a duration). "Done when" carries the number
+   (rules/AGENTS.md → Conventions → Performance).
+
 9. **Write risks and rollback.** List what can fail in production and how to undo each phase.
 
 10. **Remove open questions.** Search your draft for "TBD", "maybe", "or", "?" and "decide

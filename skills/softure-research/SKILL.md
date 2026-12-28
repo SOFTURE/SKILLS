@@ -108,6 +108,9 @@ command output), so a planner can trust it without re-reading the code.
 9. **Assess risks.** Cover data loss, migrations and rollback, backwards compatibility,
    performance, security (authz, input validation, secrets), concurrency, and other in-flight
    changes touching the same files (check `context/changes/*/change.md` Constraints).
+   When the change's intent is speed or cost, research reports a measurement on realistic data
+   sizes (the command, the seed, the numbers) and lists the ideas that were measured and rejected,
+   with their numbers, so nobody builds them again (Conventions → Performance).
 
 10. **Resolve open questions.** Each question ends in one of three states:
     - **answered**, with evidence;
