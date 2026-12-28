@@ -200,8 +200,8 @@ def queued_change(name: str, live_ids: set[str], read: Callable[[str], str | Non
                   listdir: Callable[[str], list[tuple[str, bool]]]) -> bool:
     """Whether the open change folder `name` belongs to a queued roadmap, not to the live one (WORKFLOW §5.2).
 
-    `softure-roadmap` opens a change for every item it records, a queued roadmap's items included, so such a folder
-    waits in `context/changes/` for its own roadmap and never holds the live one's close. A folder the live roadmap's
+    A queued roadmap's change belongs in `context/backlog/roadmap-<slug>/<id>/` (WORKFLOW §5.1); one found in
+    `context/changes/` is a doctor failure (`change-outside-active-roadmap`), but it never holds the live one's close. A folder the live roadmap's
     rows name is always the live roadmap's. Otherwise it is queued when its `change.md` names a `roadmap:` with a
     file in `foundation/roadmaps/`, or when a queued roadmap's row names it.
     """
@@ -220,7 +220,7 @@ def close_gates(text: str, listdir: Callable[[str], list[tuple[str, bool]]],
     """Why the live roadmap cannot be closed by the release (empty: it can).
 
     The folders in `context/changes/` that hold the close are the live roadmap's and the unlinked ones; a queued
-    roadmap's open change waits there for its own roadmap (`queued_change`).
+    roadmap's misplaced change does not hold it (`queued_change`; the doctor flags it).
     """
     lines = text.splitlines(keepends=True)
     if not ARCHIVE_ORDER_RE.search(text):

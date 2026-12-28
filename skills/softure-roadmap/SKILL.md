@@ -63,18 +63,22 @@ Read the PRD in full, not in excerpts.
   `context/foundation/roadmaps/roadmap-<slug>.md` (`status: waiting`, `backlog:`, `trigger:`), plus
   `context/backlog/roadmap-<slug>/README.md` (table `| ID | Entry | Title | Condition | Kind |`, where Kind
   is `start`, `dependency` or `owner`) and one `<change-id>/change.md` per item (§4 format, `status: backlog`,
-  `## Intent`, `## Context` with the item block, `## Constraints`). Use this for every theme that is not
-  next in line. Several queued roadmaps can exist; each has its own ID prefix. The slug is English
+  `## Intent`, `## Context` with the item block, `## Constraints`). These folders go to the backlog
+  folder, **never** to `context/changes/`: that holds only the active roadmap's work (WORKFLOW §5.1), and
+  the doctor fails a queued roadmap's change found there (`change-outside-active-roadmap`). Step 14 does
+  the same for a queued roadmap. Use this for every theme that is not next in line. Several queued roadmaps can exist; each has its own ID prefix. The slug is English
   and names the **reason the items wait** (`roadmap-payments`: they need a provider account), not
   the page they touch: a page-named roadmap turns into a bin for every later edit of that page.
 - **`--promote <slug>`**: the owner makes a queued roadmap the main one. Archive the current main
   roadmap, `git mv` the queued file to `roadmap.md`, set `status: ready`, and take its ready entries
-  (`git mv …/change.md context/changes/<id>/backlog-input.md`, then the `softure-new` format).
+  (`git mv …/change.md context/changes/<id>/backlog-input.md`, then the `softure-new` format). The
+  promotion is the only way a queued roadmap's changes reach `context/changes/`.
   Never promote on your own initiative, not even in `--auto`.
 - **`--close`**: the main roadmap is realised; archive it per WORKFLOW §5.2. Check the four gates
   first and report every failing one at once: rows not `done` / `done_code` and not carried over,
   leftover folders in `context/changes/` (archive each through `softure-archive`, a change without a
-  plan included, before continuing; a queued roadmap's open change is not a leftover, WORKFLOW §5.2), the full integration result on `<main>` when configured, and
+  plan included, before continuing; a queued roadmap's change found there is not a leftover, but it is
+  misplaced: `git mv` it to `context/backlog/roadmap-<slug>/<id>/` with `status: backlog` in the same commit, WORKFLOW §5.2), the full integration result on `<main>` when configured, and
   open checks: the close **refuses** to archive while a `- [ ]` is left under `## Owner decisions and
   checks`. Settle each one first: tick it with its evidence (`— done: <sha | release | path>`), tick it
   as obsolete with the reason (`— obsolete: <reason>`), or carry it to the next or a queued roadmap's
@@ -251,9 +255,11 @@ Overwriting a roadmap without archiving it is never an option. In `--auto`: revi
 14. **Open a change for every new item (default).** Every item this run records (a new roadmap,
     or the items a revision adds) gets its change in the same commit as `roadmap.md`, whatever its
     status (`ready`, `blocked` or `proposed`): the context gathered while recording it travels with the
-    change instead of living only in the roadmap. For every new item without a folder in
+    change instead of living only in the roadmap. For every new item of the main roadmap without a folder in
     `context/changes/`, create `context/changes/<change-id>/change.md` in the `softure-new` format
-    (WORKFLOW §4):
+    (WORKFLOW §4). An item of a queued roadmap (`--queue`, or a revision of a queued one) gets
+    `context/backlog/roadmap-<slug>/<change-id>/change.md` with `status: backlog` instead, and the
+    `Input` line points there; it moves to `context/changes/` only on `--promote` (WORKFLOW §5.1):
     - `status: new` and `roadmap_item: <ID>`;
     - `## Intent` = the item outcome;
     - `## Context` quotes the item block verbatim, then adds the findings this run gathered for that
