@@ -153,6 +153,8 @@ const CI_JOB_YAML = (version) => [
   "    runs-on: ubuntu-latest",
   "    steps:",
   `      - uses: ${CHECKOUT_ACTION}`,
+  "        with:",
+  "          fetch-depth: 2  # the merge commit and its base tip: state-written-on-branch reads the pull request's diff",
   `      - run: npx --yes --ignore-scripts --package @softure-ai/skills@${version} softure-skills doctor`,
 ].join("\n");
 // The trigger the workflow that holds the job needs: every pull request, and every push to the main branch (the

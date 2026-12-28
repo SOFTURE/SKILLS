@@ -947,7 +947,10 @@ regenerates the file on `<main>` (also after a merge that settles no row). No br
 routine (`softure-roadmap`, `softure-archive`, the cockpit command, the owner-entry sweep, the package-update
 routine): `write --staged` writes and stages nothing there and says so, the doctor only notes `state-stale` on the
 branch, and it fails `state-written-on-branch` when a pull request changes the file (checked in a GitHub Actions
-`pull_request` run against the base branch, or locally with `doctor --base <mainBranch>`). Two parallel pull requests
+`pull_request` run against the merge commit's first parent, the base tip, or locally with
+`doctor --base <mainBranch>`). The `context-doctor` checkout needs `fetch-depth: 2` for that (§12.2): a pull-request run
+that cannot read the base tip fails too, never passes without looking (`ci-doctor-checkout-depth` names the
+depth-1 checkout). Two parallel pull requests
 that both carried the file would conflict with each other and with every sync commit; the markdown sources they edit
 are enough.
 
@@ -1141,9 +1144,10 @@ its own `change.md` without touching `state.json`, and stays green.
 | `index-missing-file` | a table row of a `README.md` or `INDEX.md` under `context/` that links a missing file: a markdown link, or a cell that is only a path in a file column (`File`, `Path`, `Document`, `Link`); a path mentioned in a description cell is not a link |
 | `state-missing` | `context/state.json` is gone although git history holds it |
 | `state-stale` | `context/state.json` does not match the markdown (with `worktree.cloudState: "action"` a note: the roadmap sync writes it on `<main>`) |
-| `state-written-on-branch` | `worktree.cloudState: "action"`: the pull request changes `context/state.json` (against its base branch in a GitHub Actions `pull_request` run, or `doctor --base <ref>`); the roadmap sync writes it on `<main>` after the merge, so restore the file from the base (§12.1); never baselined |
+| `state-written-on-branch` | `worktree.cloudState: "action"`: the pull request changes `context/state.json` (against the merge commit's first parent in a GitHub Actions `pull_request` run, or `doctor --base <ref>`); the roadmap sync writes it on `<main>` after the merge, so restore the file from the base (§12.1). A pull-request run that cannot read the base tip (a depth-1 checkout of a private repository) fails with the same code: give the checkout `fetch-depth: 2`; never baselined |
 | `baseline-stale` | `context/doctor-baseline.json` lists a failure that no longer occurs (remove it), or is unreadable |
 | `ci-doctor-trigger` | a workflow's `context-doctor` job does not run on every push to `mainBranch` (no `push` trigger for it, a `paths`/`paths-ignore` filter, an `if:` on the job), so the main branch's head has no check run; never baselined |
+| `ci-doctor-checkout-depth` | `worktree.cloudState: "action"`: the `context-doctor` job's `actions/checkout` fetches one commit (no `fetch-depth`, or 1), so a pull-request run cannot read the base tip `state-written-on-branch` measures against; add `with: fetch-depth: 2` (§12.2) |
 | `ci-npx-install-scripts` | a note, not a failure: a workflow fetches a pinned `@softure-ai/<pkg>@<version>` with npx but without `--ignore-scripts`, so the install scripts of the dependencies npx resolves run in CI |
 | `workflow-shape` | `context/workflow.json` is not a JSON object, or a key the scripts read has the wrong shape: `migrations` must be `null` or `{ "dir", "pattern", "regenerate" }` with a non-empty `dir` (a plain string stops `wt-merge-check` and `wt-status`) |
 
@@ -1230,7 +1234,9 @@ the workflow looks like. **The push trigger is what puts the check run on the ma
 that push answers for it. The installer prints the workflow below until a workflow under `.github/workflows/` runs the
 doctor, asks to rename the job while the job that runs it has another name, and prints the `on:` block while the
 `context-doctor` job has no `push` trigger for `mainBranch`, a `paths`/`paths-ignore` filter or an `if:`. The doctor
-fails on the same with `ci-doctor-trigger` (never baselined):
+fails on the same with `ci-doctor-trigger` (never baselined). The checkout fetches two commits (`fetch-depth: 2`): in a
+pull-request run HEAD is GitHub's merge commit, and `state-written-on-branch` diffs it against its first parent, the
+base tip, without a fetch or credentials (with `cloudState: "action"` a depth-1 checkout is `ci-doctor-checkout-depth`):
 
 ```yaml
 name: context-doctor
@@ -1245,6 +1251,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2  # the merge commit and its base tip: state-written-on-branch reads the pull request's diff
       - run: npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills doctor
 ```
 

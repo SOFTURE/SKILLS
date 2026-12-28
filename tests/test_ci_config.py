@@ -112,6 +112,22 @@ class ProblemsTest(unittest.TestCase):
         self.assertEqual(len(found), 3, found)
 
 
+class ShallowCheckoutTest(unittest.TestCase):
+    """`shallow_checkouts`: the doctor job's checkout must hold the merge commit's first parent (#158)."""
+
+    def test_depth_one_is_reported_and_two_or_more_pass(self) -> None:
+        self.assertEqual(ci_config.shallow_checkouts(GOOD), ["context-doctor"])
+        for depth, shallow in (("1", True), ("2", False), ("0", False), ("${{ inputs.depth }}", False)):
+            with self.subTest(depth=depth):
+                text = GOOD.replace("      - uses: actions/checkout@v4\n",
+                                    f"      - uses: actions/checkout@v4\n        with:\n          fetch-depth: {depth}\n")
+                self.assertEqual(ci_config.shallow_checkouts(text), ["context-doctor"] if shallow else [])
+
+    def test_other_jobs_and_unreadable_files_are_not_reported(self) -> None:
+        self.assertEqual(ci_config.shallow_checkouts(GOOD.replace("context-doctor", "build")), [])
+        self.assertEqual(ci_config.shallow_checkouts("jobs: [\n"), [])
+
+
 class Tree:
     """A copy of the clean doctor fixture (context/ only, no git) with workflows laid over it."""
 
@@ -218,6 +234,10 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("a `paths` filter on `pull_request`", out)
         self.assertIn("an `if:` on the job `context-doctor`", out)
         self.assertIn("    branches: [develop]", out)
+
+    def test_printed_workflow_checks_out_the_base_tip(self) -> None:
+        out = self.install({})
+        self.assertIn("        with:\n          fetch-depth: 2", out)
 
     def test_full_trigger_prints_no_ci_notice(self) -> None:
         self.assertNotIn("CI:", self.install({"ci.yml": GOOD}))
