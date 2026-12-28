@@ -119,13 +119,21 @@ step 6.
 - **`@softure-ai/skills`:** after installing it, run `npx --no softure-skills` (it refreshes `.claude/skills/` and the
   managed block in `AGENTS.md`; never hand-edit that block), then `npx --no softure-skills state` and commit the
   regenerated `context/state.json` in the same pull request, then `npx --no softure-skills doctor`, which must exit 0.
+  **With `worktree.cloudState: "action"`** the `roadmap-sync` workflow is the only writer of `context/state.json`
+  and `context/foundation/roadmap.md`'s row statuses: it regenerates the state on the main branch after the merge, and
+  a copy committed on the bump branch only conflicts with its commits while the pull request waits. There, every
+  `npx --no softure-skills state` in this routine is a check, not a commit: run it, then put the file back
+  (`git checkout origin/<mainBranch> -- context/state.json`) and never commit it or the regenerated roadmap; the
+  doctor notes `state-stale` (expected in that mode) and fails `state-written-on-branch` when the pull request
+  changes the file. The owner-entry sweep below still edits the markdown sources (roadmap owner lines, `workflow.json`),
+  which is what the sync reads.
   Then `npx --no softure-skills doctor --sweep --json`: every entry under `incomplete` (an open owner entry without
   a title, `why`, `steps` or `answers`, WORKFLOW §12.1.1) is completed in the same pull request as the doctor
   skill's "Complete the owner entries" says: the sub-items written under the existing line, in `chatLanguage`,
   the line itself untouched so every entry keeps its `id`; then `npx --no softure-skills state` again. An entry whose
   reason or outcome the repository does not show is completed as far as it shows and named in the report.
-  A new skills version can change what `state.json` holds; skipping the regeneration turns the `context-doctor`
-  check red. Check that the installed version equals the lockfile and the newest on npm.
+  A new skills version can change what `state.json` holds; outside `cloudState: "action"` skipping the regeneration
+  turns the `context-doctor` check red. Check that the installed version equals the lockfile and the newest on npm.
 - **Autonomy keys:** an `autonomy` key that WORKFLOW §2 no longer lists is removed in the same pull request, with
   no note.
 - **The `context-doctor` check run on the main branch** (WORKFLOW §12.2): check that the main branch's head has one
@@ -177,7 +185,8 @@ enough: without a record the next release fails at the secret check and nothing 
   "<the decision in one line>" }` to `routines.packageUpdates.hold`, with the same owner-field keys. The `owner`
   field marks the hold as owner work.
 
-Every one of these is regenerated into `context/state.json` (`npx --no softure-skills state`) in the same pull request:
+Every one of these is regenerated into `context/state.json` (`npx --no softure-skills state`) in the same pull request
+(with `worktree.cloudState: "action"` the `roadmap-sync` workflow does it after the merge; step 5):
 the `owner_queue` lists `## Before the next release` lines, `ownerSteps` entries and owner holds, with `kind:
 "secret"` when the step names a secret, key, token or password (`SOFTURE_EMAIL_KEY_SECRET` included).
 

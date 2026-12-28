@@ -11,7 +11,7 @@ description: >
   agent settles to zero. Use in CI, before an archive or roadmap commit, or when the user says
   "check the context", "run the doctor", "what waits for me", "refresh the state", "clean up the
   history", "sweep the doctor to zero".
-argument-hint: "[doctor [--fix [--write] | --sweep | --baseline | --protection | --audit] | state write|print|check] [--root <dir>] [--json] [--staged]"
+argument-hint: "[doctor [--fix [--write] | --sweep | --baseline | --protection | --audit] | state write|print|check] [--root <dir>] [--json] [--staged] [--base <ref>]"
 allowed-tools:
   - Read
   - Bash
@@ -25,13 +25,14 @@ backlog), §5.2 (closing a roadmap), §6 (Progress). Two scripts next to this fi
 | Command | Does |
 |---|---|
 | `python3 <S>/doctor.py [--json]` | every check; exit 1 on a failure. Same as `npx --no softure-skills doctor` |
+| `python3 <S>/doctor.py --base <ref>` | also the branch check against where the branch left `<ref>` (`state-written-on-branch`, `cloudState: "action"` only); a GitHub Actions `pull_request` run checks against its base branch without the flag |
 | `python3 <S>/doctor.py --fix [--write]` | the mechanical repairs of history, printed edit by edit; a dry run unless `--write` |
 | `python3 <S>/doctor.py --sweep [--json]` | every remaining failure as a worklist entry with evidence pointers; read-only |
 | `python3 <S>/doctor.py --baseline` | last resort only: accept today's failures in `context/doctor-baseline.json`; it only shrinks |
 | `python3 <S>/doctor.py --protection [--json]` | asks the forge (`gh`, read-only) whether the main branch requires every pull-request CI job before a merge, administrators included (`FAIL main-checks-not-required` per gap); exit 75 when it cannot tell. Same as `npx --no softure-skills doctor --protection` |
 | `python3 <S>/doctor.py --audit [--json]` | asks the registry (`npm audit --audit-level=high`) for high or critical advisories in any dependency, not only `@softure-ai/*` (`FAIL dependency-advisory <lockfile>: <package> <severity> …; fix: <how>` per package); exit 75 when it cannot tell (no npm lockfile, the registry unreachable). Same as `npx --no softure-skills doctor --audit` |
 | `python3 <S>/context_state.py write` | regenerate `context/state.json` from the working tree |
-| `python3 <S>/context_state.py write --staged` | regenerate it from what is staged, and stage it (use right before a commit) |
+| `python3 <S>/context_state.py write --staged` | regenerate it from what is staged, and stage it (use right before a commit); with `worktree.cloudState: "action"` it writes nothing and says so (the roadmap-sync workflow writes the file on the main branch) |
 | `python3 <S>/context_state.py print` / `check` | show it / exit 1 when it is missing or stale |
 
 `<S>` is `.claude/skills/softure-doctor/scripts` in an installed project.
@@ -57,7 +58,8 @@ backlog), §5.2 (closing a roadmap), §6 (Progress). Two scripts next to this fi
   job of its own (`npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills doctor --audit`).
 - **`softure-archive`** (on the main branch) and **`softure-roadmap`** (record, `--queue`, `--promote`,
   `--close`): `context_state.py write --staged` right before the commit, then `doctor.py`; each fixes
-  what it owns and names the rest in its report.
+  what it owns and names the rest in its report. With `cloudState: "action"` the first writes nothing, so the
+  branch carries only the markdown; `doctor.py --base <main>` confirms the branch left `context/state.json` alone.
 - **`wt-roadmap.py`** writes `context/state.json` itself in every mode, in the same commit as `roadmap.md`.
 
 ## Reading the result
@@ -82,7 +84,8 @@ Each problem is one line `FAIL <code> <path>: <what>`. Fix the file it names, ne
 | `change-id-reused` | give the open change a unique id: rename its folder, its `change_id` and its roadmap row |
 | `archive-handoff-missing` | `cloudState: "action"` only: the archived change.md of a row that is not settled yet has no `## Roadmap handoff`, so the roadmap-sync workflow would fail after the merge. Add the section (WORKFLOW §4, `softure-archive --handoff`) in the same pull request |
 | `index-missing-file` | a real link (a markdown link, or a cell that is only a path in a file column) points at a missing file: fix or drop the row; a path mentioned in a description cell never fails |
-| `state-missing` / `state-stale` | `context_state.py write`, commit `context/state.json` |
+| `state-missing` / `state-stale` | `context_state.py write`, commit `context/state.json` (with `cloudState: "action"` `state-stale` is a note on a branch: leave the file, the roadmap-sync workflow writes it after the merge) |
+| `state-written-on-branch` | `cloudState: "action"` only: the pull request changes `context/state.json`, which only the roadmap-sync workflow writes (on the main branch, after the merge). Restore it from the base (`git checkout origin/<main> -- context/state.json`) and commit; never baseline it |
 | `baseline-stale` | a baselined failure is fixed: `doctor.py --baseline` rewrites the file without it (commit it) |
 | `ci-doctor-trigger` | the workflow's `context-doctor` job misses pushes to `mainBranch`: give its `on:` `pull_request` and `push` with `branches: [<mainBranch>]`, drop any `paths`/`paths-ignore` filter and the job's `if:` (never baselined) |
 | `workflow-shape` | a `workflow.json` key has the wrong shape: write `migrations` as `null` or `{ "dir": "<folder>", "pattern": "<regex>", "regenerate": "<script>" }` (a plain `"supabase/migrations"` becomes `{ "dir": "supabase/migrations" }`) |
@@ -217,7 +220,8 @@ exit code. For each one, write the missing sub-items **under the existing line**
   (`done`, `no`, `later`) and `refs` (`{label, path}`) keys.
 - Only what the repository shows: a reason or an outcome you cannot find stays out, and the report names it.
 
-Then `context_state.py write --staged`, `doctor.py --sweep` until `incomplete` is empty, one commit
+Then `context_state.py write --staged` (with `cloudState: "action"` it writes nothing: the roadmap-sync workflow
+regenerates the state after the merge), `doctor.py --sweep` until `incomplete` is empty, one commit
 (`docs(context): complete the owner entries`).
 
 ## Baseline: the last resort

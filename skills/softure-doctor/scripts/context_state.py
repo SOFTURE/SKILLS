@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build `context/state.json`: the machine-readable state of a project (WORKFLOW.md §12).
 
-    context_state.py write  [--root <dir>] [--staged]   regenerate context/state.json
+    context_state.py write  [--root <dir>] [--staged]   regenerate context/state.json (with `--staged` and
+                                                        `worktree.cloudState: "action"`: write nothing, see below)
     context_state.py print  [--root <dir>] [--staged]   print what `write` would write
     context_state.py check  [--root <dir>]              exit 1 when the file is missing or stale
     context_state.py pin-project [--root <dir>]         write the derived `project` into context/workflow.json
@@ -10,6 +11,9 @@ The file is written only by scripts, never by hand: `wt-roadmap.py` (every mode)
 with `roadmap.md`, and `softure-archive` and `softure-roadmap` (record, promote, close) run
 `write --staged` right before their commit. `--staged` reads what is staged (the index) instead of
 the working tree, so someone else's uncommitted edits never leak into the file, and stages the result.
+With `worktree.cloudState: "action"` the roadmap-sync workflow writes the file on the main branch after every merge
+and no branch commits it (the doctor's `state-written-on-branch`), so `write --staged` writes and stages nothing
+there and says so; the skills that call it before their commit then only run the doctor.
 
 Everything in the file is derived from the markdown under `context/` (and `context/workflow.json`):
 the active roadmap, the queued roadmaps, the change folders, and one `owner_queue` that lists every
@@ -1177,6 +1181,12 @@ def _last_release(reader) -> dict | None:
     return None
 
 
+def synced_by_action(reader) -> bool:
+    """`worktree.cloudState: "action"`: branches never write state.json; the roadmap-sync workflow does on main."""
+    worktree = read_workflow(reader).get("worktree")
+    return isinstance(worktree, dict) and worktree.get("cloudState") == "action"
+
+
 def read_workflow(reader) -> dict:
     """`context/workflow.json` as a dict; {} when it is absent or not a JSON object."""
     raw = reader.read(WORKFLOW_PATH)
@@ -1609,6 +1619,10 @@ def main(argv: list[str] | None = None) -> int:
         if pinned:
             print(f"wrote {WORKFLOW_PATH}: \"project\": {json.dumps(pinned, ensure_ascii=False)} "
                   "(the repository name, fixed so it no longer depends on the clone)" + " (staged)" * staged)
+    if args[0] == "write" and staged and synced_by_action(FsReader(root)):
+        print(f'{STATE_PATH}: not written: worktree.cloudState is "action", so the roadmap-sync workflow writes it '
+              "on the main branch after the merge and no branch commits it")
+        return 0
     reader = IndexReader(root) if staged else FsReader(root)
     if args[0] == "check":
         problem = staleness(FsReader(root))

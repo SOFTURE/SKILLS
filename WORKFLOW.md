@@ -86,7 +86,8 @@ or languages.
                                     // marks each merged item done from its archived handoff (rows of the active roadmap and of
                                     // every queued foundation/roadmaps/roadmap-<name>.md, each in its own file) and
                                     // regenerates the state on <main>,
-                                    // so parallel pull requests never conflict on those two files and no session pushes <main>
+                                    // so parallel pull requests never conflict on those two files and no session pushes <main>;
+                                    // a pull request that changes state.json fails the doctor (`state-written-on-branch`)
     "syncPush": "token"             // how the roadmap-sync commit reaches <main> ("action" only): "token" (default) pushes with
                                     // the workflow's GITHUB_TOKEN, for a <main> that requires no status checks; "deploy-key"
                                     // pushes over SSH with a write deploy key in the secret ROADMAP_SYNC_DEPLOY_KEY, for a
@@ -941,6 +942,15 @@ The skills run `python3 .claude/skills/softure-doctor/scripts/context_state.py w
 staged (so nobody's uncommitted edits leak in) and stages the result. By hand: `npx --no softure-skills state`.
 A project without the file gets it from the first of these runs; nothing has to be migrated.
 
+**With `worktree.cloudState: "action"`** (§2) the `roadmap-sync` workflow is the only writer: after every merge it
+regenerates the file on `<main>` (also after a merge that settles no row). No branch commits it, whatever the skill or
+routine (`softure-roadmap`, `softure-archive`, the cockpit command, the owner-entry sweep, the package-update
+routine): `write --staged` writes and stages nothing there and says so, the doctor only notes `state-stale` on the
+branch, and it fails `state-written-on-branch` when a pull request changes the file (checked in a GitHub Actions
+`pull_request` run against the base branch, or locally with `doctor --base <mainBranch>`). Two parallel pull requests
+that both carried the file would conflict with each other and with every sync commit; the markdown sources they edit
+are enough.
+
 `project` falls back to the repository name, and that name's letter case is the clone's (`owner/REPO` and
 `owner/repo` are one repository on GitHub). So the first `write` that falls back to it, and the installer, write it
 into `context/workflow.json` → `project` (in the spelling `state.json` already holds, else the forge's
@@ -1130,7 +1140,8 @@ its own `change.md` without touching `state.json`, and stays green.
 | `archive-handoff-missing` | `worktree.cloudState: "action"`: an archived `change.md` whose `roadmap_item` names a row of a live roadmap that is not `done`, `done_code`, dropped or carried, without a `## Roadmap handoff` (§4); the roadmap sync would leave the row as it is and fail on `<main>` after the merge, so the pull request fails first |
 | `index-missing-file` | a table row of a `README.md` or `INDEX.md` under `context/` that links a missing file: a markdown link, or a cell that is only a path in a file column (`File`, `Path`, `Document`, `Link`); a path mentioned in a description cell is not a link |
 | `state-missing` | `context/state.json` is gone although git history holds it |
-| `state-stale` | `context/state.json` does not match the markdown |
+| `state-stale` | `context/state.json` does not match the markdown (with `worktree.cloudState: "action"` a note: the roadmap sync writes it on `<main>`) |
+| `state-written-on-branch` | `worktree.cloudState: "action"`: the pull request changes `context/state.json` (against its base branch in a GitHub Actions `pull_request` run, or `doctor --base <ref>`); the roadmap sync writes it on `<main>` after the merge, so restore the file from the base (§12.1); never baselined |
 | `baseline-stale` | `context/doctor-baseline.json` lists a failure that no longer occurs (remove it), or is unreadable |
 | `ci-doctor-trigger` | a workflow's `context-doctor` job does not run on every push to `mainBranch` (no `push` trigger for it, a `paths`/`paths-ignore` filter, an `if:` on the job), so the main branch's head has no check run; never baselined |
 | `ci-npx-install-scripts` | a note, not a failure: a workflow fetches a pinned `@softure-ai/<pkg>@<version>` with npx but without `--ignore-scripts`, so the install scripts of the dependencies npx resolves run in CI |
