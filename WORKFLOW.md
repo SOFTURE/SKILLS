@@ -1095,6 +1095,9 @@ in a queue keeps its `id` and `since`, and an aggregator never shows it as re-wo
 `chat_language` (workflow.json `chatLanguage`, else `language`), the language of those fields. A `## Roadmap
 handoff` line (`- **Owner step:** …`) takes the same sub-items and `wt-roadmap.py done` writes them as the block; a
 `routines.packageUpdates` entry takes `title`, `why`, `steps`, `answers` and `refs` keys (routines/package-updates.md).
+Text written for people (`text`, the owner fields, outcomes, titles, start conditions) comes without HTML comments,
+so language markers (`<!-- language: pl -->…<!-- /language -->`) never reach an aggregator; a comment quoted in a code
+span stays. An entry's `id` is still derived from its text as written, so answers given to it keep matching.
 
 The doctor notes every open owner entry without a title, `why`, `steps` or `answers` (`owner-entry-incomplete`, a
 note, never a failure; the entries derived from at-a-glance rows are left out), and

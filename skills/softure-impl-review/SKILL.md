@@ -86,7 +86,9 @@ Read when needed:
    (empty, null, boundaries, time zones, money rounding), error paths (surfaced or swallowed?),
    concurrency (unconditional UPDATEs, read-then-write without locking), transaction boundaries,
    cache and revalidation after writes, performance (N+1 queries, unbounded loops or result sets),
-   resource leaks.
+   resource leaks. A claimed gain needs a before and an after from the same machine, close in time;
+   no timing assertion enters the test suite (counts only); a change that lowered a cost lowered its
+   guard's ceiling in the same change (Conventions → Performance). Each miss is a finding.
 5. **Check tests.** Does each new behaviour have a test that fails without the change? Are the
    assertions specific? For the riskiest behaviour, temporarily break it and confirm a test goes
    red (copy the file aside first, restore it from that copy). Record the result.

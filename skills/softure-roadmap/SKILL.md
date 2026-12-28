@@ -184,6 +184,10 @@ Overwriting a roadmap without archiving it is never an option. In `--auto`: revi
    - Break remaining ties by the goal from the interview (table in references/slicing.md).
    - Do not choose an order that prejudges an open owner question; the items it decides are
      `blocked (<question>)` until it is answered.
+   - A performance roadmap (speed or cost is the theme) opens with a harness item (heavy
+     deterministic seed, benchmark command, budgets as numbers) that every other item depends on
+     for its numbers, and ends with one item that measures everything again
+     (Conventions → Performance).
    - Put a "finish" item last when the theme needs a final measurement or review across items.
      With `integration.cadence: "roadmap"` it does not start the full integration suite of its own:
      the coordinator's run on `<main>` (M7), or the release when it covers the roadmap, is that run.

@@ -27,7 +27,8 @@ the markdown.
 
 An owner entry may carry owner fields as sub-items under its checkbox (`- why:`, `- steps:`, `- done:` / `- no:` /
 `- later:`, `- refs:`, `- title:`, …; WORKFLOW §12.1.1), prose in `chatLanguage`: they become the entry's `title`,
-`why`, `steps`, `answers`, `refs` and `origin`, while `text` stays the checkbox line alone.
+`why`, `steps`, `answers`, `refs` and `origin`, while `text` stays the checkbox line alone. Text written for people
+comes without HTML comments (`strip_comments`); an entry's `id` is still derived from its text as written.
 
 Every owner-queue entry has an `id`: a short hash of its `source`, `item` and text, taken when the entry first
 appears. `id` and `since` are kept from the previous file for an entry that is still there, also when only its
@@ -121,6 +122,13 @@ LINK_REF_RE = re.compile(r"\[(?P<label>[^\]]+)\]\((?P<path>[^)\s]+)\)")
 CODE_REF_RE = re.compile(r"`(?P<path>[^`]+)`\s*(?:\((?P<label>[^)]*)\))?")
 # An owner entry's title is one list line; longer than this it is a paragraph (the doctor's owner-entry-incomplete).
 TITLE_MAX = 80
+# Text written for people (WORKFLOW §12): HTML comments are markup, never shown. A project may wrap its owner texts in
+# language markers (`<!-- language: pl -->…<!-- /language -->`); state.json carries the text without them. A comment
+# quoted in a code span or a fenced block is text and stays (`CODE_SPAN_RE` is matched first).
+HUMAN_TEXT_KEYS = ("text", "title", "why", "what", "steps", "answers", "refs", "label", "origin", "outcome",
+                   "start_condition", "detail")
+CODE_SPAN_RE = re.compile(r"(`+)[\s\S]*?\1")
+HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->")
 HOLD_SOURCE = f"{WORKFLOW_PATH}#routines.packageUpdates.hold"
 OWNER_STEPS_SOURCE = f"{WORKFLOW_PATH}#routines.packageUpdates.ownerSteps"
 
@@ -463,6 +471,46 @@ def parse_refs(value: str) -> list[dict]:
         else:
             refs.append({"label": part})
     return refs
+
+
+def strip_comments(text: str) -> str:
+    """`text` without HTML comments outside code spans; a line left empty by them goes, and so does the space
+    they leave between two words (`HUMAN_TEXT_KEYS`)."""
+    if "<!--" not in text:
+        return text
+    out, last = [], 0
+    for match in CODE_SPAN_RE.finditer(text):
+        out.append(HTML_COMMENT_RE.sub("\0", text[last:match.start()]))
+        out.append(match.group(0))
+        last = match.end()
+    out.append(HTML_COMMENT_RE.sub("\0", text[last:]))
+    joined = "".join(out)
+    lines = []
+    for line in joined.split("\n"):
+        if "\0" in line:
+            line = re.sub(r"(?<=\S)[ \t]*\0[\0 \t]*(?=\S)", _joined, line)
+            line = line.replace("\0", "")
+            if not line.strip():
+                continue
+            line = line.rstrip()
+        lines.append(line)
+    return "\n".join(lines).strip()
+
+
+def _joined(match: re.Match) -> str:
+    """What stays between two words where comments stood: one space when there was any, else nothing."""
+    return " " if match.group(0).replace("\0", "") else ""
+
+
+def strip_human_text(value, human: bool = False):
+    """`value` with `strip_comments` applied to every string under a `HUMAN_TEXT_KEYS` key, at any depth."""
+    if isinstance(value, str):
+        return strip_comments(value) if human else value
+    if isinstance(value, list):
+        return [strip_human_text(item, human) for item in value]
+    if isinstance(value, dict):
+        return {key: strip_human_text(item, human or key in HUMAN_TEXT_KEYS) for key, item in value.items()}
+    return value
 
 
 def owner_fields(head: str, fields: dict, what: str | None = None) -> dict:
@@ -1258,6 +1306,8 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
     owner_queue += _package_update_entries(workflow, today)
 
     prior_entries = [*((prior or {}).get("owner_queue") or []), *((prior or {}).get("owner_queue_pending") or [])]
+    # Ids come from the text as written (comments included), so ids and the answers given to them stay as they were.
+    owner_queue = [{**strip_human_text(entry), RAW_TEXT: entry.get("text")} for entry in owner_queue]
     entries = carry_identity(owner_queue, prior_entries)
     entries.sort(key=lambda entry: (entry["since"] or "", entry["source"], entry["text"]))
     owner_queue = [entry for entry in entries if not entry.get("after")]
@@ -1278,7 +1328,7 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
         "release_pending": release_pending(waiting_release, today),
         "last_release": _last_release(reader),
     }
-    return state
+    return strip_human_text(state)
 
 
 def is_idle_placeholder(text: str) -> bool:
@@ -1358,8 +1408,12 @@ def _start_order(text: str) -> str | None:
     return " ".join(parts) if parts else None
 
 
+# The entry's text as written, before `strip_comments`: what `entry_id` hashes. Never written to state.json.
+RAW_TEXT = "_raw_text"
+
+
 def _entry_key(entry: dict) -> tuple:
-    return (entry.get("kind"), entry.get("source"), entry.get("text"))
+    return (entry.get("kind"), entry.get("source"), strip_comments(entry.get("text") or ""))
 
 
 # Text of an unmatched entry this close to a prior entry's text (difflib ratio) is the same entry reworded.
@@ -1370,7 +1424,8 @@ MOVED_RATIO = 0.8
 
 def entry_id(entry: dict) -> str:
     """A short id for a new owner-queue entry: a hash of its source, item and first line."""
-    first_line = (entry.get("text") or "").strip().splitlines()[0] if (entry.get("text") or "").strip() else ""
+    text = (entry.get(RAW_TEXT) or entry.get("text") or "").strip()
+    first_line = text.splitlines()[0] if text else ""
     seed = "\n".join((entry.get("source") or "", entry.get("item") or "", first_line))
     return "oq-" + hashlib.sha1(seed.encode("utf-8")).hexdigest()[:10]
 
@@ -1384,7 +1439,8 @@ def _same_entry_score(new: dict, old: dict) -> float | None:
     if _file_of(new.get("source")) != _file_of(old.get("source")):
         return None
     same_section = new.get("source") == old.get("source")
-    ratio = difflib.SequenceMatcher(None, new.get("text") or "", old.get("text") or "").ratio()
+    ratio = difflib.SequenceMatcher(None, strip_comments(new.get("text") or ""),
+                                    strip_comments(old.get("text") or "")).ratio()
     if new.get("item") and new.get("item") == old.get("item") and new.get("kind") == old.get("kind"):
         return 1.0 + ratio + (1.0 if same_section else 0.0)
     if new.get("item") != old.get("item"):
@@ -1439,7 +1495,7 @@ def carry_identity(entries: list[dict], prior: list[dict]) -> list[dict]:
             while ident in used:
                 ident, suffix = f"{base}-{suffix}", suffix + 1
         used.add(ident)
-        result.append({"id": ident, **{key: value for key, value in entry.items() if key != "id"}})
+        result.append({"id": ident, **{key: value for key, value in entry.items() if key not in ("id", RAW_TEXT)}})
     return result
 
 
