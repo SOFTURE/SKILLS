@@ -272,7 +272,9 @@ Overwriting a roadmap without archiving it is never an option. In `--auto`: revi
 15. **State and doctor, before every commit of this skill** (record, `--revise`, `--queue`,
     `--promote`, `--close`; WORKFLOW §12). Stage the files, run
     `python3 .claude/skills/softure-doctor/scripts/context_state.py write --staged` (it reads the
-    index and stages `context/state.json`, so it rides in the same commit), then
+    index and stages `context/state.json`, so it rides in the same commit; with `worktree.cloudState: "action"`
+    it writes nothing: the roadmap-sync workflow regenerates the state on the main branch after the merge, and the
+    doctor's `state-written-on-branch` fails a pull request that carries the file), then
     `python3 .claude/skills/softure-doctor/scripts/doctor.py`. Fix what this run owns (the roadmap
     files, their backlog folders and index rows, the `## Summary` SHAs) and re-run; name any other
     failure in the handoff without touching it. In `--close` a failure this run owns blocks the

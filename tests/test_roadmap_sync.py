@@ -612,6 +612,100 @@ class RoadmapSyncTest(unittest.TestCase):
         self.assertEqual(strict.returncode, 1, strict.stdout)
         self.assertIn("FAIL state-stale", strict.stdout)
 
+    def commit_state_on_branch(self, branch: str) -> None:
+        """A bump pull request that regenerated and committed context/state.json (the 0.53.0 routine)."""
+        self.git("checkout", "-q", "-b", branch, "main")
+        self.write("package.json", '{"devDependencies": {"@softure-ai/skills": "0.54.0"}}\n')
+        state = json.loads(self.git("show", "main:context/state.json"))
+        state["updated_at"] = "2026-01-05T00:00:00Z"
+        self.write("context/state.json", json.dumps(state, indent=2) + "\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "chore(deps): bump SOFTURE packages")
+
+    def test_doctor_fails_on_a_branch_that_commits_the_state_against_its_base(self) -> None:
+        self.setup_main()
+        self.commit_state_on_branch("bump")
+        result = self.run_py(DOCTOR, "--base", "main")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL state-written-on-branch context/state.json", result.stdout)
+        self.assertNotIn("state-written-on-branch", self.run_py(DOCTOR).stdout, "without a base it is not checked")
+        # Restoring the file from where the branch left main settles it.
+        self.git("checkout", "main", "--", "context/state.json")
+        self.git("commit", "-q", "-m", "restore state")
+        settled = self.run_py(DOCTOR, "--base", "main")
+        self.assertNotIn("state-written-on-branch", settled.stdout)
+
+    def test_doctor_passes_an_item_branch_that_merged_main_after_sync_commits(self) -> None:
+        self.setup_main()
+        self.archive_on_branch("export-pages", "export-pages", ["- **Status:** done"])
+        self.archive_on_branch("search-titles", "search-titles", ["- **Status:** done"])
+        self.git("merge", "-q", "--no-ff", "-m", "merge search-titles", "search-titles")
+        self.git("push", "-q", "origin", "main")
+        self.assertEqual(self.run_py(SCRIPT, "sync", "--push").returncode, 0)
+        self.git("pull", "-q", "origin", "main")
+        self.git("checkout", "-q", "export-pages")
+        self.git("merge", "-q", "--no-edit", "main")
+        result = self.run_py(DOCTOR, "--base", "main")
+        self.assertNotIn("state-written-on-branch", result.stdout)
+
+    def ci_env(self) -> dict:
+        return {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "main"}
+
+    def test_doctor_fails_in_a_shallow_pull_request_run_that_changes_the_state(self) -> None:
+        """GitHub's checkout: the merge commit alone (depth 1), no base branch; the doctor fetches the base."""
+        self.setup_main()
+        for branch, touch_state in (("bump", True), ("item", False)):
+            with self.subTest(branch=branch):
+                self.git("checkout", "-q", "main")
+                if touch_state:
+                    self.commit_state_on_branch(branch)
+                else:
+                    self.archive_on_branch(branch, "search-titles", ["- **Status:** done"])
+                self.git("checkout", "-q", "--detach", "main")
+                self.git("merge", "-q", "--no-ff", "-m", f"Merge {branch} into main", branch)
+                self.git("push", "-q", "origin", f"HEAD:refs/pull/{branch}/merge")
+                self.git("checkout", "-q", "main")
+                clone = os.path.join(self._tmp.name, f"ci-{branch}")
+                os.makedirs(clone)
+                self.git("init", "-q", cwd=clone)
+                self.git("remote", "add", "origin", "file://" + self.origin, cwd=clone)
+                self.git("fetch", "-q", "--depth=1", "origin", f"refs/pull/{branch}/merge", cwd=clone)
+                self.git("checkout", "-q", "FETCH_HEAD", cwd=clone)
+                result = self.run_py(DOCTOR, extra=self.ci_env(), cwd=clone)
+                if touch_state:
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("FAIL state-written-on-branch context/state.json", result.stdout)
+                    self.assertIn("context-doctor failure codes: state-written-on-branch (1)", result.stdout)
+                else:
+                    self.assertNotIn("state-written-on-branch", result.stdout)
+                    self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_doctor_ignores_a_branch_state_outside_action_mode_and_on_a_push_run(self) -> None:
+        self.setup_main()
+        self.commit_state_on_branch("bump")
+        push_run = self.run_py(DOCTOR, extra={**self.ci_env(), "GITHUB_EVENT_NAME": "push"})
+        self.assertNotIn("state-written-on-branch", push_run.stdout)
+        self.write("context/workflow.json", json.dumps({"mode": "autonomous", "mainBranch": "main"}) + "\n")
+        self.git("commit", "-q", "-am", "leave action mode")
+        self.assertNotIn("state-written-on-branch", self.run_py(DOCTOR, "--base", "main").stdout)
+
+    def test_state_write_staged_writes_nothing_in_action_mode(self) -> None:
+        self.setup_main()
+        self.git("checkout", "-q", "-b", "roadmap-edit")
+        self.write("context/foundation/roadmap.md", ROADMAP.replace("pages export as PDF", "pages export as PDF/A"))
+        self.git("add", "-A")
+        before = self.git("show", "HEAD:context/state.json")
+        script = os.path.join(ROOT, "skills", "softure-doctor", "scripts", "context_state.py")
+        result = self.run_py(script, "write", "--staged")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("not written", result.stdout)
+        self.assertEqual(self.git("diff", "--cached", "--name-only").split(), ["context/foundation/roadmap.md"])
+        with open(os.path.join(self.repo, "context/state.json"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), before)
+        # A plain `write` (a person regenerating it on purpose) still writes.
+        self.assertEqual(self.run_py(script, "write").returncode, 0)
+        self.assertIn("context/state.json", self.git("status", "--porcelain"))
+
     def test_doctor_fails_without_a_sync_workflow(self) -> None:
         self.setup_main(workflow=False)
         result = self.run_py(DOCTOR)

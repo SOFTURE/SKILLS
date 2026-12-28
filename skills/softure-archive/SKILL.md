@@ -127,7 +127,8 @@ hard stops. Sample reports: [references/example-archive.md](references/example-a
    `context/state.json`, `wt-roadmap.py done` or the roadmap-sync workflow does after the merge) but still run the
    doctor: with `cloudState: "action"` its `archive-handoff-missing` fails when the section is missing. Once the paths below are
    staged, run `python3 .claude/skills/softure-doctor/scripts/context_state.py write --staged`
-   (it reads the index and stages `context/state.json`; not with `--handoff`), then
+   (it reads the index and stages `context/state.json`; not with `--handoff`; with `cloudState: "action"` it writes
+   nothing, since only the roadmap-sync workflow writes the file, on the main branch), then
    `python3 .claude/skills/softure-doctor/scripts/doctor.py`. Fix what this archive owns (this
    change's `change.md` stamp, its Progress, its index rows, the state) and re-run; name any other
    failure in the report without touching it. A project without the scripts installed skips this.

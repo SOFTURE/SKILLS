@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """softure-doctor: check the `context/` contract of a project (WORKFLOW.md §12) and exit non-zero on drift.
 
-    doctor.py [--root <dir>] [--json] [--strict-state]
+    doctor.py [--root <dir>] [--json] [--strict-state] [--base <ref>]
     doctor.py --fix [--write] [--json]    mechanical repairs of history (dry run unless --write)
     doctor.py --sweep [--json] [--no-forge]  every remaining failure as a worklist with evidence (read-only;
                                           asks the forge through `gh` about post-merge steps unless --no-forge)
@@ -54,6 +54,11 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
   state-stale                     context/state.json does not match the markdown (with `worktree.cloudState:
                                   "action"` a note, since the roadmap-sync workflow writes it on the main
                                   branch after each merge; `--strict-state` makes it a failure again)
+  state-written-on-branch         `worktree.cloudState` is "action" and the pull request (or the branch, against
+                                  `--base <ref>`) changes context/state.json; the roadmap-sync workflow writes it on
+                                  the main branch after the merge, so a branch copy only conflicts with the sync
+                                  commits. Checked in a GitHub Actions `pull_request` run (against the base branch)
+                                  or with `--base <ref>`; restore the file from the main branch
   roadmap-sync-missing            `worktree.cloudState` is "action" but no workflow under .github/workflows/ runs
                                   `softure-skills roadmap-sync` on pushes to the main branch, so nothing marks
                                   merged items done
@@ -117,13 +122,13 @@ from context_state import (  # noqa: E402
     ARCHIVE_ROADMAPS_DIR, CHANGES_DIR, OWNER_SECTION, QUEUED_DIR, RELEASE_SECTION, ROADMAP_PATH, STATE_PATH,
     TITLE_MAX, WORKFLOW_PATH, FsReader, build_state, carried_rows, carried_unknown_message, frontmatter, has_roadmap_handoff,
     live_roadmap_files, merge_owner_steps, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
-    read_workflow, sections, settled_carried_status,
+    read_workflow, sections, settled_carried_status, synced_by_action,
     staleness,
 )
 
 ARCHIVE_DIR = "context/archive"
 BASELINE_PATH = "context/doctor-baseline.json"
-NEVER_BASELINED = ("state-missing", "state-stale", "baseline-stale", "ci-doctor-trigger")
+NEVER_BASELINED = ("state-missing", "state-stale", "state-written-on-branch", "baseline-stale", "ci-doctor-trigger")
 BACKLOG_DIR = "context/backlog"
 ARCHIVED_FOLDER_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}-(?P<cid>.+)$")
 CLOSED_STATUSES = ("done", "done_code", "dropped", "carried")
@@ -630,12 +635,6 @@ def ever_written(root: str | None) -> bool | None:
     return log.returncode == 0 and bool(log.stdout.strip())
 
 
-def synced_by_action(reader) -> bool:
-    """`worktree.cloudState: "action"`: branches never write state.json; the roadmap-sync workflow does on main."""
-    worktree = read_workflow(reader).get("worktree")
-    return isinstance(worktree, dict) and worktree.get("cloudState") == "action"
-
-
 SYNC_COMMAND_RE = re.compile(r"softure-skills\s+roadmap-sync|wt-roadmap\.py\s+sync")
 
 
@@ -774,6 +773,76 @@ def check_state(reader, root: str | None, strict: bool = False) -> list[Finding]
                     f"{problem}; regenerate it (`npx --no softure-skills state`) and commit")]
 
 
+PULL_REQUEST_EVENTS = ("pull_request", "pull_request_target")
+
+
+def _git(root: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
+
+
+def _commit(root: str, ref: str) -> str | None:
+    found = _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    return found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else None
+
+
+def _parents(root: str, commit: str) -> list[str]:
+    """The parents named in the commit object; readable in a shallow clone, where `HEAD^1` is not."""
+    shown = _git(root, "cat-file", "-p", commit)
+    return [line.split()[1] for line in shown.stdout.splitlines() if line.startswith("parent ")]
+
+
+def pull_request_base(env: dict | None = None) -> str | None:
+    """The base branch of a GitHub Actions pull-request run (`GITHUB_BASE_REF`), else None."""
+    env = os.environ if env is None else env
+    if env.get("GITHUB_ACTIONS") != "true" or env.get("GITHUB_EVENT_NAME") not in PULL_REQUEST_EVENTS:
+        return None
+    return env.get("GITHUB_BASE_REF") or None
+
+
+def branch_base(root: str, ref: str, fetch: bool = False) -> str | None:
+    """The commit the branch's own changes are measured from: where it left `ref` (the merge base).
+
+    A pull-request run checks out GitHub's merge commit with depth 1: its first parent is the base branch's tip, so
+    the tree of that merge commit differs from the tip exactly by the pull request. With `fetch`, a base branch the
+    checkout does not hold is fetched (depth 1) first. None when it cannot be told.
+    """
+    tip = _commit(root, ref) or _commit(root, f"origin/{ref}")
+    if tip is None and fetch:
+        _git(root, "fetch", "--quiet", "--no-tags", "--depth=1", "origin",
+             f"+refs/heads/{ref}:refs/remotes/origin/{ref}")
+        tip = _commit(root, f"origin/{ref}")
+    if tip is None:
+        return None
+    head = _commit(root, "HEAD")
+    if head is None:
+        return None
+    parents = _parents(root, head)
+    if len(parents) == 2 and parents[0] == tip:
+        return tip
+    found = _git(root, "merge-base", tip, head)
+    return found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else None
+
+
+def check_state_on_branch(reader, root: str | None, base: str | None, fetch: bool = False) -> list[Finding]:
+    """`state-written-on-branch`: with cloudState "action" the roadmap-sync workflow writes context/state.json on
+    the main branch after every merge, so a pull request that changes it only conflicts with the sync commits
+    (WORKFLOW.md §2, §12.1). Measured against where the branch left `base`, working tree included."""
+    if not base or not root or not synced_by_action(reader):
+        return []
+    start = branch_base(root, base, fetch)
+    if start is None:
+        return [Finding("state-written-on-branch", STATE_PATH,
+                        f"cannot tell what this branch changed against `{base}` (the ref or its merge base is "
+                        "missing; a shallow checkout needs the base branch)", severity="note")]
+    changed = _git(root, "diff", "--name-only", start, "--", STATE_PATH)
+    if changed.returncode != 0 or not changed.stdout.strip():
+        return []
+    return [Finding("state-written-on-branch", STATE_PATH,
+                    f'worktree.cloudState is "action": the roadmap-sync workflow writes this file on the main branch '
+                    f"after the merge, so the branch must not change it (against `{base}`); restore it "
+                    f"(`git checkout {start[:12]} -- {STATE_PATH}`) and commit (WORKFLOW.md §12.1)")]
+
+
 def check_ci(reader) -> list[Finding]:
     """The `context-doctor` job must run on every push to the main branch: readers look for its check run there."""
     branches = ci_config.main_branches_from(reader)
@@ -888,8 +957,12 @@ def check_entries_before_items(reader) -> list[Finding]:
     return findings
 
 
-def run_checks(reader, root: str | None = None, baseline: bool = True, strict_state: bool = False) -> list[Finding]:
+def run_checks(reader, root: str | None = None, baseline: bool = True, strict_state: bool = False,
+               base: str | None = None, fetch_base: bool = False) -> list[Finding]:
     """Every finding for the project `reader` sees. `root` (a git checkout) enables the history check.
+
+    `base` (a branch or ref) enables the branch check `state-written-on-branch`; `fetch_base` lets it fetch a base
+    branch the checkout does not hold (a CI pull-request run).
 
     With `baseline` (the default) a failure listed in context/doctor-baseline.json is reported with severity
     `baselined` instead of `fail`, and a listed failure that no longer occurs is a `baseline-stale` failure.
@@ -903,6 +976,7 @@ def run_checks(reader, root: str | None = None, baseline: bool = True, strict_st
                   check_archive_handoffs, check_npx_scripts, check_workflow_shape):
         findings += check(reader)
     findings += check_state(reader, root, strict_state)
+    findings += check_state_on_branch(reader, root, base, fetch_base)
     return apply_baseline(reader, findings) if baseline else findings
 
 
@@ -1171,6 +1245,14 @@ def main(argv: list[str] | None = None) -> int:
         k = args.index("--root")
         root = os.path.abspath(args[k + 1])
         del args[k:k + 2]
+    base = None
+    if "--base" in args:
+        k = args.index("--base")
+        if k + 1 >= len(args):
+            print(__doc__, file=sys.stderr)
+            return 2
+        base = args[k + 1]
+        del args[k:k + 2]
     if args or (write and not fix) or sum((fix, do_sweep, do_baseline, do_protection, do_audit)) > 1 or (no_forge and not do_sweep):
         print(__doc__, file=sys.stderr)
         return 2
@@ -1197,7 +1279,9 @@ def main(argv: list[str] | None = None) -> int:
         return run_sweep(reader, root, git_root, as_json, use_forge=not no_forge)
     if do_baseline:
         return run_baseline(reader, root, git_root)
-    findings = run_checks(reader, git_root, strict_state=strict_state)
+    ci_base = None if base else pull_request_base()
+    findings = run_checks(reader, git_root, strict_state=strict_state, base=base or ci_base,
+                          fetch_base=bool(ci_base))
     failures = [f for f in findings if f.severity == "fail"]
     if as_json:
         print(json.dumps({"root": root, "failures": [f.as_dict() for f in failures],
