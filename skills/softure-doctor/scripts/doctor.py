@@ -44,6 +44,12 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
                                   outside the vocabulary, an item block whose `Status` contradicts its row, or
                                   an item block without a title (a row without an item block passes)
   backlog-without-roadmap         a backlog/roadmap-<slug>/ folder without its queued (or promoted) roadmap
+  change-outside-active-roadmap   a folder in changes/ whose change belongs to a queued roadmap (its row, its `roadmap:`
+                                  or its `roadmap_item`) or names an item no live roadmap holds; a queued roadmap's
+                                  changes live in backlog/roadmap-<slug>/<id>/ until it is promoted (WORKFLOW §5.1)
+  change-not-archived             a folder in changes/ whose work is finished: its active-roadmap item is done or
+                                  done_code, its change.md says `archived`, or it is implemented or impl_reviewed
+                                  while no roadmap is active; softure-archive moves it to archive/<date>-<id>/
   change-id-reused                a change id that is both archived (archive/<date>-<id>/) and open (changes/<id>/ or
                                   backlog/<slug>/<id>/); the roadmap sync would settle the open item from the old
                                   archive, so give the open change a unique id
@@ -126,7 +132,7 @@ import dependency_audit  # noqa: E402
 from context_state import (  # noqa: E402
     ARCHIVE_ROADMAPS_DIR, CHANGES_DIR, OWNER_SECTION, QUEUED_DIR, RELEASE_SECTION, ROADMAP_PATH, STATE_PATH,
     TITLE_MAX, WORKFLOW_PATH, FsReader, build_state, carried_rows, carried_unknown_message, frontmatter, has_roadmap_handoff,
-    live_roadmap_files, merge_owner_steps, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
+    is_idle_placeholder, live_roadmap_files, merge_owner_steps, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
     read_workflow, sections, settled_carried_status, synced_by_action,
     staleness,
 )
@@ -189,6 +195,90 @@ def check_reused_change_ids(reader) -> list[Finding]:
                     "from the old archive")
             for cid, folder in sorted(open_folders, key=lambda pair: pair[1])
             if cid in archived and reader.exists(f"{folder}change.md")]
+
+
+FINISHED_CHANGE_STATUSES = ("implemented", "impl_reviewed")
+
+
+def _queued_owners(reader) -> tuple[dict[str, tuple[str, str, str]], dict[str, tuple[str, str, str]], dict[str, str]]:
+    """Queued roadmaps' rows by change id and by item ID, each `(slug, path, item ID)`, and the queued files by slug."""
+    by_change: dict[str, tuple[str, str, str]] = {}
+    by_item: dict[str, tuple[str, str, str]] = {}
+    files: dict[str, str] = {}
+    for path in _files(reader, QUEUED_DIR, r"^roadmap-.+\.md$"):
+        slug = os.path.basename(path)[len("roadmap-"):-len(".md")]
+        files[slug] = path
+        for row in roadmap_rows(reader.read(path) or ""):
+            if row["change_id"]:
+                by_change.setdefault(row["change_id"], (slug, path, row["id"]))
+            by_item.setdefault(row["id"], (slug, path, row["id"]))
+    return by_change, by_item, files
+
+
+def check_change_folders(reader) -> list[Finding]:
+    """`change-outside-active-roadmap` and `change-not-archived`: `context/changes/` holds only the active roadmap's
+    changes in flight (plus unlinked ones and carried rows' folders, WORKFLOW §5.1)."""
+    findings: list[Finding] = []
+    text = reader.read(ROADMAP_PATH)
+    active = text is not None and not is_idle_placeholder(text)
+    rows = roadmap_rows(text) if active else []
+    slug = frontmatter(text).get("roadmap") if active else None
+    active_name = f"`{slug}` ({ROADMAP_PATH})" if slug else (ROADMAP_PATH if active else "none")
+    by_change = {row["change_id"]: row for row in rows if row["change_id"]}
+    by_item = {row["id"]: row for row in rows}
+    queued_by_change, queued_by_item, queued_files = _queued_owners(reader)
+    for name, is_dir in sorted(reader.listdir(CHANGES_DIR)):
+        change = reader.read(f"{CHANGES_DIR}/{name}/change.md") if is_dir else None
+        if change is None:
+            continue
+        meta = frontmatter(change)
+        cid = meta.get("change_id") or name
+        status = meta.get("status") or ""
+        item = meta.get("roadmap_item")
+        item = None if item in (None, "", "null", "~") else item
+        folder = f"{CHANGES_DIR}/{name}/"
+        archive_to = f"context/archive/<YYYY-MM-DD>-{cid}/"
+        row = by_change.get(cid) or (by_item.get(item) if item else None)
+        if row is not None:
+            if row["status"] == "carried":
+                continue
+            if row["status"] in ("done", "done_code") or status == "archived":
+                what = (f"its item {row['id']} is {row['status']}" if row["status"] in ("done", "done_code")
+                        else "its change.md says `archived`")
+                findings.append(Finding("change-not-archived", folder,
+                                        f"{what} but the folder was never archived; run `softure-archive {cid}` "
+                                        f"(it moves the folder to {archive_to}, WORKFLOW §5.2)"))
+            continue
+        if status == "archived":
+            findings.append(Finding("change-not-archived", folder,
+                                    f"change.md says `archived` but the folder is still in {CHANGES_DIR}/; move it "
+                                    f"to {archive_to} (`softure-archive {cid}`)"))
+            continue
+        owner = queued_by_change.get(cid)
+        named = meta.get("roadmap")
+        if owner is None and named and named in queued_files:
+            owner = (named, queued_files[named], item or "?")
+        if owner is None and item:
+            owner = queued_by_item.get(item)
+        if owner is not None:
+            queued_slug, path, rid = owner
+            findings.append(Finding("change-outside-active-roadmap", folder,
+                                    f"change `{cid}` belongs to the queued roadmap `{queued_slug}` ({path}, {rid}), "
+                                    f"not to the active roadmap ({active_name}); a queued roadmap's change lives in "
+                                    f"{BACKLOG_DIR}/roadmap-{queued_slug}/{cid}/change.md with `status: backlog` "
+                                    "until the roadmap is promoted: `git mv` the folder there (WORKFLOW §5.1)"))
+            continue
+        if not active and status in FINISHED_CHANGE_STATUSES:
+            findings.append(Finding("change-not-archived", folder,
+                                    f"status `{status}` and no active roadmap: its work is finished; archive it with "
+                                    f"`softure-archive {cid}` (to {archive_to}, WORKFLOW §5.2)"))
+            continue
+        if item:
+            findings.append(Finding("change-outside-active-roadmap", folder,
+                                    f"change `{cid}` names roadmap item {item}, which neither the active roadmap "
+                                    f"({active_name}) nor a queued one holds; archive it if its work is done "
+                                    f"(`softure-archive {cid}`), or record it in a live roadmap (WORKFLOW §5.1)"))
+    return findings
 
 
 def check_carried_targets(reader) -> list[Finding]:
@@ -1041,7 +1131,7 @@ def run_checks(reader, root: str | None = None, baseline: bool = True, strict_st
         return []
     findings: list[Finding] = []
     for check in (check_main_roadmap, check_archived_changes, check_archived_roadmaps,
-                  check_queued_and_backlog, check_carried_targets, check_reused_change_ids, check_roadmap_shape, check_indexes, check_ci,
+                  check_queued_and_backlog, check_change_folders, check_carried_targets, check_reused_change_ids, check_roadmap_shape, check_indexes, check_ci,
                   check_owner_step_duplicates, check_put_off_entries, check_incomplete_entries, check_entries_before_items, check_roadmap_sync,
                   check_archive_handoffs, check_npx_scripts, check_workflow_shape):
         findings += check(reader)

@@ -125,6 +125,9 @@ SETTLE_OWNER = {
     "archive-handoff-missing": "add the `## Roadmap handoff` section to the archived change.md (WORKFLOW.md §4), "
                                "in the same pull request",
     "change-id-reused": "give the open change a unique id: rename its folder, its `change_id` and its roadmap row",
+    "change-outside-active-roadmap": "`git mv` the folder to the queued roadmap's backlog folder with `status: backlog` "
+                                     "(WORKFLOW.md §5.1), or archive it when its work is done",
+    "change-not-archived": "archive the folder with `softure-archive <change-id>` (WORKFLOW.md §5.2)",
     "state-missing": "`npx --no softure-skills state`, commit context/state.json",
     "state-stale": "`npx --no softure-skills state`, commit context/state.json",
 }

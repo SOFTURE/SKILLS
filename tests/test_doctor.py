@@ -189,7 +189,7 @@ class DoctorTest(unittest.TestCase):
         self.assertEqual(code, 0)
 
     def test_each_case_fails_with_its_code(self) -> None:
-        self.assertEqual(len(CASES), 16)
+        self.assertEqual(len(CASES), 18)
         for case in CASES:
             with self.subTest(case=case):
                 project = Project()
@@ -280,6 +280,62 @@ class RoadmapShapeTest(unittest.TestCase):
         messages = self.messages(self.HEAD.replace("| ready |", "| waiting (owner) |"))
         self.assertEqual(len(messages), 1)
         self.assertIn("AB-1 (waiting)", messages[0])
+
+
+class ChangeFoldersTest(unittest.TestCase):
+    """`context/changes/` holds only the active roadmap's changes in flight (issue #160)."""
+
+    IDLE = "---\nroadmap: none\nstatus: idle\n---\n\n# No active roadmap\n"
+
+    def setUp(self) -> None:
+        self.project = Project()
+
+    def tearDown(self) -> None:
+        self.project.cleanup()
+
+    def change(self, cid: str, status: str, item: str | None = None, extra: str = "") -> None:
+        self.project.write(f"context/changes/{cid}/change.md",
+                           f"---\nchange_id: {cid}\ntitle: \"{cid}\"\nstatus: {status}\n"
+                           f"roadmap_item: {item or 'null'}\n{extra}---\n\n## Intent\n{cid}\n")
+
+    def findings(self) -> list[tuple[str, str]]:
+        return [(finding.code, finding.path)
+                for finding in doctor.check_change_folders(context_state.FsReader(self.project.root))]
+
+    def test_the_clean_tree_and_an_unlinked_change_in_flight_pass(self) -> None:
+        self.change("fix-typo", "implementing")
+        self.assertEqual(self.findings(), [])
+
+    def test_a_change_marked_archived_but_never_moved_fails(self) -> None:
+        self.change("fix-typo", "archived")
+        self.assertEqual(self.findings(), [("change-not-archived", "context/changes/fix-typo/")])
+
+    def test_finished_changes_without_an_active_roadmap_fail_and_new_ones_name_their_lost_item(self) -> None:
+        self.project.write("context/foundation/roadmap.md", self.IDLE)
+        self.change("old-a", "implemented", "SR-7")
+        self.change("old-b", "impl_reviewed")
+        self.change("old-c", "planned", "SR-8")
+        self.change("fix-typo", "new")
+        self.assertEqual(sorted(self.findings()), [
+            ("change-not-archived", "context/changes/old-a/"),
+            ("change-not-archived", "context/changes/old-b/"),
+            ("change-outside-active-roadmap", "context/changes/old-c/"),
+            ("change-outside-active-roadmap", "context/changes/search-titles/"),
+        ])
+
+    def test_a_queued_roadmap_named_in_front_matter_owns_the_change(self) -> None:
+        self.change("refunds", "new", extra="roadmap: payments\n")
+        found = doctor.check_change_folders(context_state.FsReader(self.project.root))
+        self.assertEqual([(f.code, f.path) for f in found],
+                         [("change-outside-active-roadmap", "context/changes/refunds/")])
+        self.assertIn("context/backlog/roadmap-payments/refunds/change.md", found[0].message)
+
+    def test_a_carried_row_keeps_its_folder(self) -> None:
+        roadmap = self.project.read("context/foundation/roadmap.md").replace(
+            "| SR-2 | autonomous | ready |", "| SR-2 | autonomous | carried (to roadmaps/roadmap-payments.md PY-1, #9) |")
+        self.project.write("context/foundation/roadmap.md", roadmap)
+        self.change("search-filters", "planned", "SR-3")
+        self.assertEqual(self.findings(), [])
 
 
 class FixTest(unittest.TestCase):

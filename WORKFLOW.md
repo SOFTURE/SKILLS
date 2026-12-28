@@ -431,6 +431,13 @@ context/backlog/roadmap-<slug>/<change-id>/change.md   §4 format with `status: 
   every row is `proposed`, `ready` or `blocked (…)`.
 - **One topic, one place.** An entry is in exactly one of `backlog/`, `changes/` or `archive/`, never copied,
   never as a pointer stub.
+- **`changes/` holds only the active roadmap's work in flight.** Its folders are the changes of `roadmap.md`'s rows
+  that are not finished yet, the folders of rows carried from it (§5.3), and unlinked changes in flight
+  (`roadmap_item: null`, §1). A queued roadmap's changes live in `backlog/roadmap-<slug>/<id>/` (status `backlog`),
+  written there by `softure-roadmap --queue`, and reach `changes/` only when the roadmap is promoted and its entries
+  are taken. A finished change (its row `done` or `done_code`, its status `archived`, or `implemented` /
+  `impl_reviewed` with no active roadmap) is archived by `softure-archive`, never left behind: dashboards read
+  `changes/` as open work. The doctor fails both drifts (`change-outside-active-roadmap`, `change-not-archived`, §12.2).
 - **Taking an entry** (it becomes active work): `git mv context/backlog/roadmap-<slug>/<id>/change.md
   context/changes/<id>/backlog-input.md`, remove the empty folder, then `softure-new <id>` writes the real
   `change.md` (status `new`) from it. Relative links in the moved file lose one `../`.
@@ -453,10 +460,12 @@ the end", otherwise by the owner). Gates, all checked on `<main>` and reported t
 
 1. every row is `done` or `done_code`, or is explicitly carried over (`blocked` on something outside the repo,
    `Mode: owner`), and the carried rows are named in the report;
-2. `context/changes/` holds only its README, plus the folders of carried rows and the open changes of queued roadmaps
-   (a folder whose `change.md` names a `roadmap:` with a file in `roadmaps/`, or that a queued roadmap's row names:
-   it waits for its own roadmap). Any other folder, the live roadmap's own and unlinked ones, is archived first
-   (`softure-archive`, including work done without a plan), never deleted and never left behind;
+2. `context/changes/` holds only its README, plus the folders of carried rows. Any other folder, the live roadmap's
+   own and unlinked ones, is archived first (`softure-archive`, including work done without a plan), never deleted
+   and never left behind. A queued roadmap's change belongs in `backlog/roadmap-<slug>/<id>/` (§5.1); one found in
+   `changes/` (a folder whose `change.md` names a `roadmap:` with a file in `roadmaps/`, or that a queued roadmap's
+   row names) does not hold the close, but the doctor fails it (`change-outside-active-roadmap`): move it to its
+   backlog folder in the same commit;
 3. when `integration` is configured: one green full run on the final `<main>` (its result line goes into the archive).
    With `integration.coveredByRelease: true` and the order "Release: at the end", that run is the release's, and
    the close **does not wait for it**: a green `integration.lookup` result for the final `<main>` commit is used
@@ -503,8 +512,8 @@ the deploy's checks pass (a release without a deploy: right after the release). 
   the release", "deploy after …") and their open `## Before the next release` steps are ticked `— done: <tag>`;
 - the live roadmap, when every row is then `done` (or `dropped`) and its header orders "Archive roadmap: at the end",
   is closed as above (`## Summary` with each row's merge SHA, `integration: covered by the release <tag>`,
-  `Release: <tag> (<date>)`), provided nothing is left open and `context/changes/` holds nothing but its README and
-  queued roadmaps' changes (gate 2); otherwise it stays and the run names the gate that held it;
+  `Release: <tag> (<date>)`), provided nothing is left open and `context/changes/` holds nothing but its README
+  (a queued roadmap's misplaced change does not hold it, gate 2); otherwise it stays and the run names the gate that held it;
 - every roadmap closed before the release (each archived one after the newest that records a release, without a
   `Release:` line itself) gets the same settling and its `Release: <tag> (<date>)` line, so its pre-release steps
   leave the owner queue. Several roadmaps closed before one release are all settled by it, in the same commit.
@@ -1140,6 +1149,8 @@ its own `change.md` without touching `state.json`, and stays green.
 | `roadmap-item-shape` | a live roadmap (`roadmap.md`, `roadmaps/roadmap-*.md`) that apps reading it cannot parse (§5): item blocks but no at-a-glance row, an item block whose ID has no row, a row status outside the vocabulary, an item block whose `Status` contradicts its row, or an item block without a title; a row without an item block passes |
 | `backlog-without-roadmap` | `backlog/roadmap-<slug>/` without `roadmaps/roadmap-<slug>.md` (or the promoted main roadmap) |
 | `change-id-reused` | an open change (`changes/<id>/` or `backlog/<slug>/<id>/`) whose id an archived change (`archive/<date>-<id>/`) already uses; the roadmap sync would settle it from the old archive |
+| `change-outside-active-roadmap` | a folder in `changes/` whose change belongs to a queued roadmap (a row of `roadmaps/roadmap-<slug>.md` names it, or its `change.md` names that `roadmap:` or one of its items) or whose `roadmap_item` no live roadmap holds; the finding names the roadmap and the expected path `backlog/roadmap-<slug>/<id>/` (§5.1). A carried row's folder passes |
+| `change-not-archived` | a folder in `changes/` whose work is finished: its row in the active roadmap is `done` or `done_code`, its `change.md` says `archived`, or it is `implemented` or `impl_reviewed` while no roadmap is active; `softure-archive` moves it to `archive/<date>-<id>/` |
 | `archive-handoff-missing` | `worktree.cloudState: "action"`: an archived `change.md` whose `roadmap_item` names a row of a live roadmap that is not `done`, `done_code`, dropped or carried, without a `## Roadmap handoff` (§4); the roadmap sync would leave the row as it is and fail on `<main>` after the merge, so the pull request fails first |
 | `index-missing-file` | a table row of a `README.md` or `INDEX.md` under `context/` that links a missing file: a markdown link, or a cell that is only a path in a file column (`File`, `Path`, `Document`, `Link`); a path mentioned in a description cell is not a link |
 | `state-missing` | `context/state.json` is gone although git history holds it |
