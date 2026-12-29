@@ -85,6 +85,9 @@ Read the PRD in full, not in excerpts.
   owner section (or a `cockpit` issue) and tick it with where it went (`— carried to <path | #N>`).
   A carried entry keeps its line and its owner fields (WORKFLOW §12.1.1) and gets `- origin: <slug>` (the roadmap
   it came from) instead of a `(carried over from …)` tail; one that has no fields yet gets them as it moves.
+  Carry to `roadmap-later.md` only what the owner answered `later`; with no other roadmap to take it, open a
+  `cockpit` issue. Once a carried entry is settled, its outcome goes back on the archived line and the entry leaves
+  the queued roadmap (WORKFLOW §8.6, `doctor --fix --write`).
   An archived roadmap with an open check is the doctor's `archived-roadmap-open-checks` and never an
   owner-queue entry, so nothing that waits for the owner may stay behind in it. Open
   `## Before the next release` steps stay: they wait for the release the close comes before.

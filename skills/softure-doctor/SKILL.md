@@ -77,6 +77,7 @@ Each problem is one line `FAIL <code> <path>: <what>`. Fix the file it names, ne
 | `archived-roadmap-summary` | put the merge SHA (`git log --merges --grep "<change-id>"`) into the row's merge cell. Only the item table (the one with a merge column) is read; a SHA, a release tag (where the roadmap records a release instead of a merge), `carried`, `dropped` and `— <reason>` pass |
 | `queued-roadmap-done` | archive the finished queued roadmap to `foundation/archive/` |
 | `carried-target-settled` | a carried row of a live roadmap (`carried (to <roadmap> <ID>, #N)`) whose target is done or dropped is mechanical (`--fix` writes `done (in <roadmap> <ID>, #N)` or `dropped (target <roadmap> <ID> dropped, #N)`); a target no roadmap holds: point the row at the item that took the work, or mark it dropped with the reason |
+| `queued-roadmap-settled-entry` | a ticked owner entry left in a queued roadmap. One with an `origin:` (carried from a closed roadmap) is mechanical: `--fix` appends its outcome to the archived line it came from (`— carried to … — done: #N`) and removes the entry; one whose archived line is not found, or a ticked entry without an origin in `roadmap-later.md`, is settled by hand: write the outcome where it came from, then remove the entry (WORKFLOW §8.6) |
 | `carried-target-unknown` | a carried row of a live roadmap that names no item the tool can follow (no ID, or a roadmap that does not hold the row's ID): write `carried (to <roadmap> <ID>, #N)`, or `dropped (<reason>)` if nothing took the work |
 | `roadmap-item-shape` | a live roadmap (`roadmap.md` or a queued one) apps cannot read: give every `### <ID>: <title>` block its at-a-glance row, keep row statuses in the vocabulary (§5), give each block a title. A block `Status` that contradicts its row is mechanical (`--fix` copies the row's status) |
 | `owner-step-duplicate` | open owner steps of a live roadmap ask the same action, one entry per item. One owner action settles them all, so it is one entry listing the items: `- [ ] owner step: <action> (**XX-1**, **XX-2**)` (an `owner step (after release):` merges only with its like). Mechanical: `--fix` merges them, keeping the first entry's place and sub-items (WORKFLOW §12.1) |
@@ -122,6 +123,10 @@ mechanical:
   (`carried (XX-1, done <date>)`, `moved to XX-1`, `-> XX-1`, a bare ID) are followed and settled the same way; a
   carried row that names no item it can follow is left alone and the skip says what to write
   (`carried-target-unknown`).
+- a settled owner entry of a queued roadmap carried from a closed one (`- origin:` or a `(carried over from …)`
+  tail): its outcome is appended to the archived line ticked `— carried to <that roadmap>` and the entry, with its
+  fields, is removed. An entry whose archived line is not found is left alone and named
+  (`queued-roadmap-settled-entry`).
 - open owner steps of a live roadmap that ask the same action (the same text, compared without case, spacing and a
   closing period, and the same `(after release)` marker) become one entry listing the items, `- [ ] owner step:
   <action> (**XX-1**, **XX-2**)`, in the first one's place with its sub-items; a one-line entry keeps every cited

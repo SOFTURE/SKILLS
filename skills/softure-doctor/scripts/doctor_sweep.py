@@ -116,6 +116,8 @@ SETTLE_OWNER = {
     "queued-roadmap-done": "archive the finished queued roadmap to foundation/archive/",
     "carried-target-settled": "a done or dropped target is mechanical: `doctor --fix --write`; a target no roadmap "
                               "holds: point the row at the item that took the work, or mark it dropped",
+    "queued-roadmap-settled-entry": "an entry with a known origin line is mechanical: `doctor --fix --write`; "
+                                    "otherwise write the outcome where the entry came from and remove it",
     "carried-target-unknown": "write the item that took the work: `carried (to <roadmap> <ID>, #N)`, or "
                               "`dropped (<reason>)` if nothing took it",
     "roadmap-item-shape": "give every item block its at-a-glance row and a status from the vocabulary; a block "
