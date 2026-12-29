@@ -39,6 +39,9 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
                                   are followed the same way
   carried-target-unknown          a carried row of a live roadmap that names no item the tool can follow (no ID, or
                                   a roadmap that does not hold the row's ID); the finding says what to write
+  queued-roadmap-settled-entry    a ticked owner entry left in a queued roadmap: one carried from a closed roadmap
+                                  (`origin:`) is settled at its archived line and removed (`--fix` does both), and
+                                  the later roadmap, never archived, keeps no settled entry at all (WORKFLOW §8.6)
   roadmap-item-shape              a live roadmap (roadmap.md or a queued one) that readers cannot parse (§5): item
                                   blocks but no at-a-glance rows, an item block whose ID has no row, a row status
                                   outside the vocabulary, an item block whose `Status` contradicts its row, or
@@ -133,7 +136,7 @@ from context_state import (  # noqa: E402
     ARCHIVE_ROADMAPS_DIR, CHANGES_DIR, OWNER_SECTION, QUEUED_DIR, RELEASE_SECTION, ROADMAP_PATH, STATE_PATH,
     TITLE_MAX, WORKFLOW_PATH, FsReader, build_state, carried_rows, carried_unknown_message, frontmatter, has_roadmap_handoff,
     is_idle_placeholder, live_roadmap_files, merge_owner_steps, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
-    read_workflow, sections, settled_carried_status, synced_by_action,
+    queued_settled_entries, queued_settled_message, read_workflow, sections, settled_carried_status, synced_by_action,
     staleness,
 )
 
@@ -300,6 +303,12 @@ def check_carried_targets(reader) -> list[Finding]:
                     f"`doctor --fix --write` settles it: `{settled_carried_status(entry)}`")
         findings.append(Finding("carried-target-settled", entry["path"], what))
     return findings
+
+
+def check_queued_settled_entries(reader) -> list[Finding]:
+    """`queued-roadmap-settled-entry`: a ticked owner entry left in a queued roadmap (WORKFLOW §8.6)."""
+    return [Finding("queued-roadmap-settled-entry", entry["path"], f"line {entry['line'] + 1}: "
+                    + queued_settled_message(entry)) for entry in queued_settled_entries(reader)]
 
 
 def check_main_roadmap(reader) -> list[Finding]:
@@ -1131,7 +1140,7 @@ def run_checks(reader, root: str | None = None, baseline: bool = True, strict_st
         return []
     findings: list[Finding] = []
     for check in (check_main_roadmap, check_archived_changes, check_archived_roadmaps,
-                  check_queued_and_backlog, check_change_folders, check_carried_targets, check_reused_change_ids, check_roadmap_shape, check_indexes, check_ci,
+                  check_queued_and_backlog, check_change_folders, check_carried_targets, check_queued_settled_entries, check_reused_change_ids, check_roadmap_shape, check_indexes, check_ci,
                   check_owner_step_duplicates, check_put_off_entries, check_incomplete_entries, check_entries_before_items, check_roadmap_sync,
                   check_archive_handoffs, check_npx_scripts, check_workflow_shape):
         findings += check(reader)

@@ -475,7 +475,9 @@ the end", otherwise by the owner). Gates, all checked on `<main>` and reported t
 4. no open `- [ ]` under `## Owner decisions and checks`: the close **refuses** to archive with one. Each entry is
    ticked with its evidence (`— done: <sha | release | path>`), ticked as obsolete (`— obsolete: <reason>`), or
    carried to the next or a queued roadmap's owner section, or a `cockpit` issue (§8.6), and ticked with where it
-   went (`— carried to <path | #N>`). An archived roadmap holds no owner entry: the owner queue never reads one
+   went (`— carried to <path | #N>`). The later roadmap takes an entry only on the owner's `later`; a close with no
+   other roadmap to carry to opens a `cockpit` issue instead. A carried entry gets `- origin: <slug>` (the closed
+   roadmap), and once it is settled its outcome goes back to this archived line (§8.6). An archived roadmap holds no owner entry: the owner queue never reads one
    (§12.1), and the doctor fails on it (`archived-roadmap-open-checks`). Open `## Before the next release` steps
    stay: they wait for the release, which comes after the close.
 
@@ -848,6 +850,14 @@ after the last item", "drop SA-12"). It is the owner's word in writing, equal to
     detached from the old one: it keeps no old ID, and like every queued roadmap the later roadmap adds no entry
     of its own to the owner queue (§5.1, §12.1). The owner raises an item from it when they want it.
 
+  **An entry carried from a closed roadmap is settled at its origin.** An entry with an `origin:` (or a `(carried
+  over from <slug>)` tail) came from an archived roadmap's line ticked `— carried to <queued roadmap>`. Whatever the
+  answer, its outcome is appended to that archived line (`— carried to roadmaps/roadmap-later.md — done: #N`) and
+  the entry, with its fields, is removed from the queued roadmap in the same commit, so the archive keeps the
+  history and the queued roadmap keeps nothing settled. `doctor --fix --write` does both. The later roadmap is never
+  archived, so it keeps no ticked owner entry at all; the doctor fails one left behind in any queued roadmap with
+  an origin, or in the later roadmap without one (`queued-roadmap-settled-entry`).
+
   Then it regenerates `state.json` in the same commit, comments what it did and closes the issue. An `entry` that is
   not in the current `state.json` (already settled, or an unknown id) gets a comment saying so, and the issue is
   closed when the entry was settled. An issue without the line is read as prose, as before. Before 0.37.0 a `later`
@@ -1145,6 +1155,7 @@ its own `change.md` without touching `state.json`, and stays green.
 | `archived-roadmap-open-checks` | an archived roadmap with an unticked `## Owner decisions and checks` entry, or an unticked `## Before the next release` step once its release is recorded or a later roadmap was closed |
 | `queued-roadmap-done` | a queued roadmap whose rows are all done, never archived |
 | `carried-target-settled` | a carried row of a live roadmap (`carried (to <roadmap> <ID>, #N)`) whose target item is done, dropped, or in no roadmap at all (§5.3); legacy forms are followed too |
+| `queued-roadmap-settled-entry` | a ticked owner entry left in a queued roadmap: one with an `origin:` whose outcome belongs on the archived line it was carried from (`--fix` writes it there and removes the entry), or one without an origin in the later roadmap, which is never archived (§8.6) |
 | `carried-target-unknown` | a carried row of a live roadmap that names no item the tool can follow (§5.3) |
 | `roadmap-item-shape` | a live roadmap (`roadmap.md`, `roadmaps/roadmap-*.md`) that apps reading it cannot parse (§5): item blocks but no at-a-glance row, an item block whose ID has no row, a row status outside the vocabulary, an item block whose `Status` contradicts its row, or an item block without a title; a row without an item block passes |
 | `backlog-without-roadmap` | `backlog/roadmap-<slug>/` without `roadmaps/roadmap-<slug>.md` (or the promoted main roadmap) |

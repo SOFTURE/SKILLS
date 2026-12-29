@@ -30,6 +30,11 @@ These shapes are mechanical, and only files under `context/` are edited:
                            legacy form (`carried (XX-1, done <date>)`, `moved to XX-1`, `-> XX-1`, a bare ID) settle
                            the same way, normalised to the standard form; a carried row that names no item it can
                            follow is left alone, and the skip says exactly what to write (`carried-target-unknown`)
+  settled queued entry     a ticked owner entry of a queued roadmap carried from a closed one (`- origin:` or a
+                           `(carried over from …)` tail): its outcome is written on the archived line it came from
+                           (`— carried to <queued> — done: #N`) and the entry, with its fields, leaves the queued
+                           roadmap; one whose archived line is not found, or a ticked entry without an origin in
+                           the later roadmap, is left alone and named (`queued-roadmap-settled-entry`)
   block status             an item block of a live roadmap (roadmap.md, a queued one) whose `- **Status:**`
                            contradicts its at-a-glance row takes the row's status cell (scripts write the row;
                            the block mirrors it, WORKFLOW §5)
@@ -240,6 +245,7 @@ def plan_fixes(reader, root: str | None) -> dict:
 
     _plan_carried(reader, files, edits, skipped)
     _plan_carried_targets(reader, files, edits, skipped)
+    _plan_queued_settled(reader, files, edits, skipped)
     _plan_block_status(reader, files, edits)
 
     history = History(root)
@@ -412,6 +418,23 @@ def _plan_carried_targets(reader, files: dict[str, str], edits: list[dict], skip
     for row in rows:
         edits.append({"code": "carried-target-settled", "path": row["path"],
                       "what": f"{row['id']} carried -> {row['status']}"})
+
+
+def _plan_queued_settled(reader, files: dict[str, str], edits: list[dict], skipped: list[dict]) -> None:
+    """Settled owner entries of queued roadmaps go back to the archived line they were carried from (§8.6)."""
+    from context_state import queued_settled_entries, queued_settled_message, settle_queued_entries
+
+    overlay = _Overlay(reader, files)
+    for entry in queued_settled_entries(overlay):
+        if entry["verdict"] != "settle":
+            skipped.append({"code": "queued-roadmap-settled-entry", "path": entry["path"], "target": entry["text"],
+                            "line": entry["line"] + 1, "why": queued_settled_message(entry)})
+    settled, entries = settle_queued_entries(overlay)
+    files.update(settled)
+    for entry in entries:
+        edits.append({"code": "queued-roadmap-settled-entry", "path": entry["path"], "line": entry["line"] + 1,
+                      "what": f"\"{entry['text']}\" removed; `— {entry['outcome']}` written on its line in "
+                              f"{entry['origin_path']}"})
 
 
 def _plan_block_status(reader, files: dict[str, str], edits: list[dict]) -> None:

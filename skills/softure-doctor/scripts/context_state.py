@@ -1127,6 +1127,186 @@ def settle_carried(reader) -> tuple[dict[str, str], list[dict]]:
     return files, settled
 
 
+# ---------------------------------------------------------------- settled entries of queued roadmaps (WORKFLOW §8.6)
+
+# Where a settled owner entry's outcome starts: the first ` — done:`, ` — declined:`, ` — later:`, ` — obsolete:`,
+# ` — dropped:` or ` — carried to …` of its line.
+OUTCOME_START_RE = re.compile(r"\s+[—–-]{1,2}\s+(?=(?:done|declined|later|obsolete|dropped)(?:\s*:|\s*$)|carried\s+to\b)",
+                              re.IGNORECASE)
+LATER_ROADMAP = f"{QUEUED_DIR}/roadmap-later.md"
+
+
+def split_outcome(head: str) -> tuple[str, str | None]:
+    """(the entry's text, its outcome without the dash) of a ticked entry's first line; outcome None without one."""
+    match = OUTCOME_START_RE.search(head)
+    if not match:
+        return head.strip(), None
+    outcome = head[match.end():].strip()
+    return head[:match.start()].strip(), outcome or None
+
+
+def _entry_key_text(text: str) -> str:
+    """An entry's text compared across roadmaps: without a `(carried over from …)` tail, spacing, case or a final dot."""
+    text = CARRIED_FROM_RE.sub("", text)
+    return re.sub(r"\s+", " ", text).strip().rstrip(".").strip().casefold()
+
+
+def _section_span(lines: list[str], name: str) -> tuple[int, int] | None:
+    """(first line after the `## <name>` heading, the line that ends the section) of the first such section."""
+    for index, line in enumerate(lines):
+        if line.startswith("## ") and line[3:].strip() == name:
+            end = index + 1
+            while end < len(lines) and not lines[end].startswith("## "):
+                end += 1
+            return index + 1, end
+    return None
+
+
+def _ticked_checkbox_text(line: str) -> str | None:
+    match = CHECKBOX_RE.match(line)
+    return match.group("text") if match and match.group("mark") in "xX" else None
+
+
+def _head_end(lines: list[str], start: int, limit: int) -> int:
+    """The last line of the entry's text (the checkbox line and the indented lines that continue it)."""
+    index = start
+    while index + 1 < limit:
+        line = lines[index + 1]
+        if not (line[:1].isspace() and line.strip()) or LIST_ITEM_RE.match(line) or line.lstrip().startswith("#"):
+            break
+        index += 1
+    return index
+
+
+def _block_end(lines: list[str], start: int, limit: int) -> int:
+    """The line after the entry: its text, its owner fields and anything else indented under it."""
+    index = start + 1
+    while index < limit and lines[index].strip() and lines[index][:1].isspace():
+        index += 1
+    return index
+
+
+def _origin_archives(reader, origin: str) -> list[str]:
+    """The archived roadmaps an `origin:` names (a path, a file name or a roadmap slug), newest first."""
+    value = origin.strip().strip("`").strip()
+    name = value.rsplit("/", 1)[-1]
+    slug = name[:-3] if name.endswith(".md") else name
+    slug = slug[len("roadmap-"):] if slug.startswith("roadmap-") else slug
+    found = []
+    for path in reversed(archived_roadmap_files(reader)):
+        if path == value or path.endswith("/" + value) or path.rsplit("/", 1)[-1] == name \
+                or frontmatter(reader.read(path) or "").get("roadmap") == slug:
+            found.append(path)
+    return found
+
+
+def _origin_line(reader, archives: list[str], text: str, queued: str) -> tuple[str, int, str] | None:
+    """(archive, 0-based line of the entry's text end, its outcome) of the archived owner entry `text` was carried
+    from: ticked, the same text, and its outcome a carry to `queued`."""
+    wanted = _entry_key_text(text)
+    queued_name = queued.rsplit("/", 1)[-1]
+    for path in archives:
+        lines = (reader.read(path) or "").split("\n")
+        span = _section_span(lines, OWNER_SECTION)
+        if not span:
+            continue
+        start, end = span
+        for block in list_blocks(lines[start:end], _ticked_checkbox_text):
+            own, outcome = split_outcome(block["head"])
+            if _entry_key_text(own) != wanted or not outcome:
+                continue
+            if not re.match(r"carried\s+to\b", outcome, re.IGNORECASE):
+                continue
+            if queued_name not in outcome and queued_name[:-3] not in outcome:
+                continue
+            return path, _head_end(lines, start + block["line"], end), outcome
+    return None
+
+
+def queued_settled_entries(reader) -> list[dict]:
+    """Ticked owner entries left in queued roadmaps that belong elsewhere (WORKFLOW §8.6).
+
+    An entry with an `origin` (a `- origin:` field or a `(carried over from …)` tail) was carried from a closed roadmap;
+    once it is settled, its outcome goes on the archived line it came from and the entry leaves the queued roadmap.
+    The later roadmap is never promoted, so a ticked entry without an origin would stay there for good too. Each:
+    {"path", "line" (0-based), "end", "text", "outcome", "origin", "verdict"} with `verdict` `settle` (plus
+    "origin_path", "origin_line", "origin_outcome"), `origin-unknown` (no archived line matches) or `no-origin`.
+    """
+    out = []
+    for path in sorted(_roadmap_files(reader, QUEUED_DIR, r"^roadmap-.+\.md$")):
+        lines = (reader.read(path) or "").split("\n")
+        span = _section_span(lines, OWNER_SECTION)
+        if not span:
+            continue
+        start, end = span
+        for block in list_blocks(lines[start:end], _ticked_checkbox_text):
+            fields = owner_fields(block["head"], block["fields"])
+            origin = fields.get("origin")
+            if not origin and path != LATER_ROADMAP:
+                continue
+            text, outcome = split_outcome(block["head"])
+            line = start + block["line"]
+            entry = {"path": path, "line": line, "end": _block_end(lines, line, end), "text": text,
+                     "outcome": outcome or "done", "origin": origin}
+            if not origin:
+                entry["verdict"] = "no-origin"
+            else:
+                found = _origin_line(reader, _origin_archives(reader, origin), text, path)
+                if found:
+                    entry.update(verdict="settle", origin_path=found[0], origin_line=found[1],
+                                 origin_outcome=found[2])
+                else:
+                    entry["verdict"] = "origin-unknown"
+            out.append(entry)
+    return out
+
+
+def queued_settled_message(entry: dict) -> str:
+    """What a ticked entry left in a queued roadmap needs, for the doctor and `--fix`'s skips."""
+    if entry["verdict"] == "settle":
+        return (f"settled entry \"{entry['text']}\" ({entry['outcome']}) is still here; `doctor --fix --write` writes "
+                f"the outcome on its line in {entry['origin_path']} and removes the entry (WORKFLOW §8.6)")
+    if entry["verdict"] == "origin-unknown":
+        return (f"settled entry \"{entry['text']}\" ({entry['outcome']}) names origin `{entry['origin']}`, but no "
+                "archived roadmap holds its line ticked `— carried to` this roadmap: write the outcome on the line it "
+                "came from by hand, then remove the entry (WORKFLOW §8.6)")
+    return (f"settled entry \"{entry['text']}\" ({entry['outcome']}) has no `origin:` and the later roadmap is never "
+            "archived: record the outcome where the entry came from (or on its cockpit issue), then remove the entry "
+            "(WORKFLOW §8.6)")
+
+
+def settle_queued_entries(reader) -> tuple[dict[str, str], list[dict]]:
+    """(files to write, the entries moved) for every settled entry of a queued roadmap whose origin line is known.
+
+    The outcome is appended to the archived line (`— carried to <queued> — <outcome>`, unless that line already
+    ends with it) and the entry, its fields included, is removed from the queued roadmap. Idempotent.
+    """
+    entries = [entry for entry in queued_settled_entries(reader) if entry["verdict"] == "settle"]
+    texts: dict[str, list[str]] = {}
+
+    def lines_of(path: str) -> list[str]:
+        if path not in texts:
+            texts[path] = (reader.read(path) or "").split("\n")
+        return texts[path]
+
+    for entry in entries:
+        lines = lines_of(entry["origin_path"])
+        index = entry["origin_line"]
+        if not entry["origin_outcome"].rstrip().endswith(entry["outcome"]):
+            lines[index] = lines[index].rstrip() + f" — {entry['outcome']}"
+    for entry in sorted(entries, key=lambda item: (item["path"], -item["line"])):
+        lines = lines_of(entry["path"])
+        del lines[entry["line"]:entry["end"]]
+        if 0 < entry["line"] < len(lines) and not lines[entry["line"]].strip() and not lines[entry["line"] - 1].strip():
+            del lines[entry["line"]]
+    files = {}
+    for path, lines in texts.items():
+        new = "\n".join(lines)
+        if new != (reader.read(path) or ""):
+            files[path] = new
+    return files, entries
+
+
 def _handoff_entries(path: str, text: str, item: str | None, since: str) -> list[dict]:
     """Owner steps and checks an open change records in its `## Roadmap handoff` (WORKFLOW §4)."""
     entries = []
