@@ -112,6 +112,11 @@ and it opens or updates one "CI usage above threshold" issue. Run it by hand wit
 The CI cost defaults the causes point at (cancel superseded runs, skip heavy jobs on `context/`-only changes, the
 smallest runner, caches, grouped dependency bumps) are in WORKFLOW §2, CI minutes.
 
+Every roadmap also carries a CI estimate (`ci_estimate` in its frontmatter, `CI estimate` per item) from the
+project's past items, written by `npx --no softure-skills ci-estimate --roadmap <path> --write` when the roadmap is
+recorded, queued or promoted; the start question states it, the weekly report checks the active roadmap against it,
+and `--close` records the actual in a `## CI cost` table (WORKFLOW §5.4).
+
 ## Many projects at once
 
 `softure-skills portfolio` (run as `npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills portfolio`, since it

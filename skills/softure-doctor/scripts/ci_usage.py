@@ -19,6 +19,10 @@ The threshold lives in `context/workflow.json` -> "ciUsage" (all optional):
   "monthMinutes": 2000     job minutes in a calendar month; null turns the minute threshold off
   "monthCost": null        estimated USD in a calendar month; null (default) turns the cost threshold off
   "rates": {}              runner label -> USD per minute, for runners without a published rate
+  "estimateMargin": 0.25   how far the active roadmap may pass its `ci_estimate` before it is a finding
+
+The report also measures the active roadmap's merged items against its `ci_estimate` (ci_estimate.py, WORKFLOW.md
+§5.4); passing it by more than the margin is a finding too.
 
 The report raises a finding when the month so far, or the month at the pace of the last 7 days, passes a threshold:
 `::warning` in the log, exit 1 (a red run), and with `--issue` one open issue titled "CI usage above threshold"
@@ -503,8 +507,9 @@ def render(report: dict, repo: str) -> str:
     lines = [f"## CI usage: {repo}", "",
              f"{report['now']} (UTC). Job minutes are rounded up per job, as GitHub bills them; cost is an estimate "
              f"({'private' if report['private'] else 'public'} repository).", ""]
-    if report["findings"]:
-        lines += ["**Above the threshold:** " + "; ".join(report["findings"]) + ".", ""]
+    findings = report["findings"]
+    if findings:
+        lines += ["**Above the threshold:** " + "; ".join(findings) + ".", ""]
     limits = report["thresholds"]
     shown = ", ".join(filter(None, [f"{limits['monthMinutes']} min" if limits["monthMinutes"] is not None else None,
                                     f"${limits['monthCost']:.2f}" if limits["monthCost"] is not None else None]))
@@ -539,11 +544,31 @@ def render(report: dict, repo: str) -> str:
             for cause in consumer["causes"] or ["no likely cause found in the workflow file or its runs"]:
                 lines.append(f"   - {cause}")
         lines.append("")
+    if report.get("roadmap"):
+        lines += ["### The active roadmap against its CI estimate", "", report["roadmap"]["line"] + ".", ""]
     if report["estimated_runs"]:
         lines += [f"{report['estimated_runs']} older runs were past the API budget and are counted from their run "
                   "duration (marked \"whole run, estimated\"), without a runner or a rate.", ""]
     lines.append("CI cost defaults: WORKFLOW.md §2, CI minutes.")
     return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------- the active roadmap against its estimate
+
+
+ROADMAP_REQUESTS = 150
+
+
+def roadmap_estimate(root: str, repo: str, api, config: dict) -> dict | None:
+    """The active roadmap's CI minutes so far against its `ci_estimate` (ci_estimate.py, WORKFLOW.md §5.4)."""
+    import ci_estimate  # imports this module: loaded here, not at the top
+
+    try:
+        meter = ci_estimate.Meter(api, repo, config.get("rates") or {}, ROADMAP_REQUESTS)
+        code, findings, line = ci_estimate.check_active(root, meter, config)
+    except ForgeError:
+        return None
+    return {"line": line, "findings": findings} if line else None
 
 
 # ---------------------------------------------------------------- the finding issue
@@ -599,6 +624,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ci-usage: {error}", file=sys.stderr)
         return EXIT_UNKNOWN
     report = analyse(collected, now, root, config)
+    report["roadmap"] = roadmap_estimate(root, repo, api, config)
+    report["findings"] += (report["roadmap"] or {}).get("findings") or []
     markdown = render(report, repo)
     if args.json:
         print(json.dumps(report, indent=2))

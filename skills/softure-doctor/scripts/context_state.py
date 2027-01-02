@@ -1468,6 +1468,7 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
                                                   "detail", "prerequisites", "mode")}
                       for row in _counted(rows) if row["status"] not in DONE_STATUSES],
         }
+        active = _with_ci_estimate(active, meta)
         owner_queue += _owner_entries(ROADMAP_PATH, roadmap_text, rows, meta.get("updated") or today)
         waiting_release += [(ROADMAP_PATH, row) for row in release_rows(rows)]
     elif roadmap_text is not None:
@@ -1486,7 +1487,7 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
         done, total = _summary(rows)
         slug = meta.get("roadmap") or os.path.basename(path)[len("roadmap-"):-len(".md")]
         condition = meta.get("trigger") or _start_order(text)
-        queued.append({
+        queued.append(_with_ci_estimate({
             "slug": slug,
             "title": title_of(text),
             "status": meta.get("status"),
@@ -1495,7 +1496,7 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
             "done": done,
             "total": total,
             "items": [{key: row[key] for key in ("id", "change_id", "outcome", "status")} for row in _counted(rows)],
-        })
+        }, meta))
         # A queued roadmap waits for the owner's word by definition: it is listed in `queued`, never in owner_queue
         # (WORKFLOW §12.1). Only its own owner entries block work.
         owner_queue += _owner_entries(path, text, rows, meta.get("updated") or today)
@@ -1554,6 +1555,30 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
         "last_release": _last_release(reader),
     }
     return strip_human_text(state)
+
+
+CI_RANGE_RE = re.compile(r"(?P<low>\d+)\s*-\s*(?P<high>\d+)\s*min")
+CI_COST_RE = re.compile(r"\$(?P<low>\d+(?:\.\d+)?)(?:\s*-\s*\$?(?P<high>\d+(?:\.\d+)?))?")
+
+
+def parse_ci_estimate(value: str | None) -> dict | None:
+    """A roadmap's `ci_estimate` (WORKFLOW §5.4) as {"minutes": [low, high] | None, "cost": [low, high] | None,
+    "text"}; None when the roadmap has none."""
+    if not value:
+        return None
+    minutes = CI_RANGE_RE.search(value)
+    cost = CI_COST_RE.search(value)
+    return {
+        "minutes": [int(minutes["low"]), int(minutes["high"])] if minutes else None,
+        "cost": [float(cost["low"]), float(cost["high"] or cost["low"])] if cost else None,
+        "text": value,
+    }
+
+
+def _with_ci_estimate(entry: dict, meta: dict) -> dict:
+    """The roadmap's CI estimate on its state entry, only when it has one (older state files stay as they were)."""
+    parsed = parse_ci_estimate(meta.get("ci_estimate"))
+    return {**entry, "ci_estimate": parsed} if parsed else entry
 
 
 def is_idle_placeholder(text: str) -> bool:

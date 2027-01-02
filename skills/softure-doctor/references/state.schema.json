@@ -23,6 +23,7 @@
         "title": { "type": ["string", "null"] },
         "status": { "type": ["string", "null"] },
         "version": { "type": ["string", "null"] },
+        "ci_estimate": { "type": "object", "description": "present only when the roadmap's frontmatter has `ci_estimate` (WORKFLOW §5.4): the estimated CI job minutes and cost, shown with the start word", "required": ["minutes", "cost", "text"], "additionalProperties": false, "properties": { "minutes": { "type": ["array", "null"], "items": { "type": "integer" } }, "cost": { "type": ["array", "null"], "items": { "type": "number" } }, "text": { "type": "string" } } },
         "path": { "type": "string" },
         "done": { "type": "integer", "description": "rows done or done_code" },
         "total": { "type": "integer", "description": "rows without the carried ones (their work counts once, at the target)" },
@@ -60,6 +61,7 @@
           "status": { "type": ["string", "null"] },
           "path": { "type": "string" },
           "start_condition": { "type": ["string", "null"] },
+          "ci_estimate": { "type": "object", "description": "present only when the roadmap's frontmatter has `ci_estimate` (WORKFLOW §5.4): the estimated CI job minutes and cost, shown with the start word", "required": ["minutes", "cost", "text"], "additionalProperties": false, "properties": { "minutes": { "type": ["array", "null"], "items": { "type": "integer" } }, "cost": { "type": ["array", "null"], "items": { "type": "number" } }, "text": { "type": "string" } } },
           "done": { "type": "integer", "description": "rows done or done_code" },
           "total": { "type": "integer", "description": "rows without the carried ones (their work counts once, at the target)" },
           "items": {

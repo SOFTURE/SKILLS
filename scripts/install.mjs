@@ -21,6 +21,8 @@
 //   softure-skills ci-usage [--issue] [--json]  CI minutes, runners and estimated cost for the last 7 days and the
 //                                           month so far, top consumers with likely causes; exit 1 above the
 //                                           `ciUsage` threshold (WORKFLOW.md §2, CI minutes)
+//   softure-skills ci-estimate [--roadmap <path>] [--write]   a roadmap's CI minutes and cost from past items;
+//                                           --actual measures the merged ones, --check against the estimate (§5.4)
 //
 // Per-project choices live in context/workflow.json -> "install" (all optional):
 //   "gitignore": false              commit the installed skills instead of ignoring them
@@ -57,6 +59,7 @@ const SUBCOMMANDS = {
   portfolio: [path.join(PACKAGE_ROOT, "scripts", "portfolio.py"), []],
   "roadmap-sync": [path.join(WORKTREE_SCRIPTS, "wt-roadmap.py"), [], ["sync"]],
   "ci-usage": [path.join(DOCTOR_SCRIPTS, "ci_usage.py"), []],
+  "ci-estimate": [path.join(DOCTOR_SCRIPTS, "ci_estimate.py"), []],
 };
 // worktree.cloudState "action": item branches never write roadmap.md or context/state.json; this workflow writes both
 // on the main branch after every merge, one run at a time, so parallel pull requests never conflict on them.
@@ -203,6 +206,8 @@ const USAGE_WORKFLOW_YAML = (version) => [
   "    steps:",
   `      - uses: ${CHECKOUT_ACTION}`,
   "        with:",
+  "          fetch-depth: 0     # the history finds each roadmap item's merge commit (the CI estimate, §5.4)",
+  "          filter: blob:none  # commits only; file contents come with the sparse checkout",
   "          sparse-checkout: |",
   "            .github",
   "            context",

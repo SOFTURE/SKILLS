@@ -207,7 +207,7 @@ class DoctorTest(unittest.TestCase):
         self.project.git("commit", "-q", "--amend", "-m", "project before state.json")
         code, report = self.project.doctor()
         self.assertEqual(code, 0, report)
-        self.assertEqual([note["code"] for note in report["notes"] if note["code"] != "owner-entry-incomplete"],
+        self.assertEqual([note["code"] for note in report["notes"] if note["code"] not in ("owner-entry-incomplete", "roadmap-ci-estimate-missing")],
                          ["state-missing"])
 
     def test_an_autonomous_project_declares_nothing_about_waking(self) -> None:
@@ -220,7 +220,7 @@ class DoctorTest(unittest.TestCase):
         self.project.state("write")  # state.json carries `mode`
         code, report = self.project.doctor()
         self.assertEqual(code, 0, report)
-        self.assertEqual([note for note in report["notes"] if note["code"] != "owner-entry-incomplete"], [])
+        self.assertEqual([note for note in report["notes"] if note["code"] not in ("owner-entry-incomplete", "roadmap-ci-estimate-missing")], [])
 
     def test_change_branch_editing_its_change_keeps_the_state_fresh(self) -> None:
         rel = "context/changes/search-titles/change.md"
@@ -728,7 +728,7 @@ class BaselineTest(unittest.TestCase):
         self.assertEqual({code for code, _ in self.entries()}, {"archived-change-progress", "index-missing-file"})
         code, report = self.project.doctor()
         self.assertEqual((code, report["failures"]), (0, []))
-        self.assertEqual({note["severity"] for note in report["notes"] if note["code"] != "owner-entry-incomplete"},
+        self.assertEqual({note["severity"] for note in report["notes"] if note["code"] not in ("owner-entry-incomplete", "roadmap-ci-estimate-missing")},
                          {"baselined"})
 
     def test_new_drift_fails(self) -> None:
