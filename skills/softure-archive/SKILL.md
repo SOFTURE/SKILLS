@@ -209,7 +209,7 @@ Each `Owner check`, `Owner step` and `Before the next release` line takes the ow
 doctor notes as `owner-entry-incomplete`. Always give `title`, `why`, `steps` and `done` / `no` / `later`.
 
 `Status` is `done` or `done_code (waiting: <what>)`, chosen as in step 3 (no date: the script
-stamps the merge day). One `Owner check` line per open Manual item or owner-targeted deferred
+stamps the merge day; a bare `done_code` reads as `waiting: release`, any other value is refused, never read as `done`). One `Owner check` line per open Manual item or owner-targeted deferred
 finding (manual mode only), one `Owner step` line per thing only the owner can do (`--auto`; also
 fine in manual mode), one `Before the next release` line per deploy prerequisite; leave out lines
 that have nothing to say. In `--auto` a `Before the next release` line is only what the run cannot do itself

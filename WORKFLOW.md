@@ -278,6 +278,10 @@ Free-form. Orchestrators append signals here.
 
 `## Roadmap handoff` carries the roadmap transition of a change archived on its branch: the branch never edits
 `roadmap.md`, and `wt-roadmap.py done <change-id>` applies these lines on `<main>` right after the merge (§5).
+`Status:` takes exactly `done`, `done_code (waiting: <what>)` (optionally `done_code (<date>; waiting: <what>)`), or a
+bare `done_code`, which reads as `done_code (waiting: release)`. Any other value is refused by `wt-roadmap.py done`
+and the roadmap-sync (naming the change and the line), never read as `done`; the doctor flags it as
+`archive-handoff-status` on the pull request.
 
 **Status values (exact strings, in this order):**
 
@@ -448,6 +452,11 @@ context/backlog/roadmap-<slug>/<change-id>/change.md   §4 format with `status: 
 - **The later roadmap** (`roadmaps/roadmap-later.md`, slug `later`) is the one place for what the owner put off: every
   `later` answer to an owner-queue entry lands there as a new item (§8.6). It is queued like any other, but it is
   never promoted as a whole; an item leaves it when the owner raises it.
+- **A queued roadmap with no item is removed.** When the last item leaves a queued roadmap (raised by the owner, taken
+  or carried elsewhere) and no open owner entry is left in it, the same commit removes `roadmaps/roadmap-<slug>.md`
+  and its empty `backlog/roadmap-<slug>/` folder: the archives that took its items keep the history. `state.json`
+  never lists such a file under `queued`; the doctor fails one left behind (`queued-roadmap-empty`) and
+  `doctor --fix --write` removes it. A later `later` answer creates the later roadmap again (§8.6).
 - **A queued roadmap is not an owner-queue entry.** It waits for the owner's word by definition, so `state.json`
   lists it only under `queued` (with its `start_condition`), never as an `owner_queue` entry, and a project whose only
   open owner item is a queued roadmap is not waiting for the owner. Its own `## Owner decisions and checks` entries
@@ -843,7 +852,9 @@ after the last item", "drop SA-12"). It is the owner's word in writing, equal to
     roadmap left waiting);
   - `later`: it **moves the item to the later roadmap**, `context/foundation/roadmaps/roadmap-later.md` (created on
     first use as a queued roadmap, §5.1, with its own prefix, `trigger: "the owner picks an item up"`), as a new item
-    with the next number of that roadmap's prefix: a row (`proposed`, or `blocked (…)` for `Mode: owner`), an item
+    with the next number of that roadmap's prefix (a re-created later roadmap continues after the highest ID of its
+    prefix found anywhere in `context/`, archives included, e.g. `carried (to roadmaps/roadmap-later.md LT-8, #N)`,
+    so an ID is never reused once the empty file and its notes are gone): a row (`proposed`, or `blocked (…)` for `Mode: owner`), an item
     block that says where it came from (`from <old ID> in <roadmap>, cockpit #N`), and the item's backlog entry
     moved with `git mv` to `context/backlog/roadmap-later/<change-id>/`. The old row becomes `carried (to
     roadmaps/roadmap-later.md <new ID>, #N)` and the entry is ticked `— later: #N → <new ID>`. The new item is
@@ -1154,6 +1165,7 @@ its own `change.md` without touching `state.json`, and stays green.
 | `archived-roadmap-summary` | an archived roadmap whose `## Summary` item table (the table with a merge column; other tables there are ignored) holds a placeholder in the merge column; a SHA, a release tag, `carried`, `dropped` and `— <reason>` pass |
 | `archived-roadmap-open-checks` | an archived roadmap with an unticked `## Owner decisions and checks` entry, or an unticked `## Before the next release` step once its release is recorded or a later roadmap was closed |
 | `queued-roadmap-done` | a queued roadmap whose rows are all done, never archived |
+| `queued-roadmap-empty` | a queued roadmap with no row and no open owner entry: every item left it, so it is removed (§5.1); `--fix` removes it and its backlog folder when that holds no entry |
 | `carried-target-settled` | a carried row of a live roadmap (`carried (to <roadmap> <ID>, #N)`) whose target item is done, dropped, or in no roadmap at all (§5.3); legacy forms are followed too |
 | `queued-roadmap-settled-entry` | a ticked owner entry left in a queued roadmap: one with an `origin:` whose outcome belongs on the archived line it was carried from (`--fix` writes it there and removes the entry), or one without an origin in the later roadmap, which is never archived (§8.6) |
 | `carried-target-unknown` | a carried row of a live roadmap that names no item the tool can follow (§5.3) |

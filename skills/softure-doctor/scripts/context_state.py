@@ -77,6 +77,9 @@ HANDOFF_SECTION = "Roadmap handoff"
 HANDOFF_LINE_RE = re.compile(r"^- \*\*(?P<key>[^*]+):\*\* ?(?P<value>.*)$")
 PLAIN_HANDOFF_LINE_RE = re.compile(r"^- (?P<key>Status|Done|Owner check|Owner step \(after release\)|Owner step|"
                                    r"Before the next release): ?(?P<value>.*)$", re.IGNORECASE)
+# The `Status:` values `wt-roadmap.py` accepts in a handoff: `done`, a bare `done_code`, or
+# `done_code ([<date>; ]waiting: <what>)`. Any other value makes `done` and `roadmap-sync` refuse the item (#164).
+HANDOFF_STATUS_RE = re.compile(r"^(?:done|done_code|done_code \((?:[0-9-]+; )?waiting: .+\))$")
 HANDOFF_OWNER_RE = re.compile(r"^- (?:\*\*)?Owner (?P<what>step|check)(?P<after>\s*\(after release\))?:(?:\*\*)?\s*"
                               r"(?P<text>.+)$", re.IGNORECASE)
 # The marker of an owner step: `owner step:`, or `owner step (after release):` for a step the owner can only take once a
@@ -318,6 +321,36 @@ def has_roadmap_handoff(change_md: str) -> bool:
     `roadmap-sync` (`wt-roadmap.py sync`) settles a row on; without it the row stays as it is."""
     return any(HANDOFF_LINE_RE.match(line.strip()) or PLAIN_HANDOFF_LINE_RE.match(line.rstrip())
                for line in sections(change_md).get(HANDOFF_SECTION, []))
+
+
+def handoff_status_problems(change_md: str) -> list[tuple[int, str]]:
+    """(line number, value) of each `Status:` line in the `## Roadmap handoff` section whose value `wt-roadmap.py`
+    refuses (HANDOFF_STATUS_RE), so the doctor flags the archive before the roadmap-sync fails on it."""
+    problems: list[tuple[int, str]] = []
+    section = None
+    for number, line in enumerate((change_md or "").splitlines(), start=1):
+        if line.startswith("## "):
+            section = line[3:].strip()
+            continue
+        if section != HANDOFF_SECTION:
+            continue
+        match = HANDOFF_LINE_RE.match(line.strip()) or PLAIN_HANDOFF_LINE_RE.match(line.rstrip())
+        if not match or re.sub(r"\s+", " ", match["key"].strip().lower()) != "status":
+            continue
+        value = match["value"].strip()
+        if not HANDOFF_STATUS_RE.match(value.strip("`").strip()):
+            problems.append((number, value))
+    return problems
+
+
+def is_empty_queued_roadmap(text: str | None) -> bool:
+    """True for a queued roadmap with no row and no open owner entry (`## Owner decisions and checks`,
+    `## Before the next release`): every item left it, so it is removed in the same commit (WORKFLOW §5.1, #165).
+    It is not listed under `queued` in state.json, and the doctor fails it (`queued-roadmap-empty`)."""
+    if text is None or roadmap_rows(text):
+        return False
+    parts = sections(text)
+    return not any(open_checkboxes(parts.get(name, [])) for name in (OWNER_SECTION, RELEASE_SECTION))
 
 
 def title_of(text: str) -> str | None:
@@ -1446,6 +1479,8 @@ def build_state(reader, prior: dict | None = None, now: str | None = None) -> di
     queued = []
     for path in _roadmap_files(reader, QUEUED_DIR, r"^roadmap-.+\.md$"):
         text = reader.read(path) or ""
+        if is_empty_queued_roadmap(text):
+            continue  # every item left it: no waiting roadmap (the doctor fails the file, §5.1)
         meta = frontmatter(text)
         rows = roadmap_rows(text)
         done, total = _summary(rows)

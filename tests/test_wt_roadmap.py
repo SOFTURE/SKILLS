@@ -150,6 +150,43 @@ class RoadmapDoneTest(unittest.TestCase):
         self.assertIn("| autonomous | done |", text)
         self.assertIn("- **WK-8** `search-titles`: a title search finds the page; archived in", text)
 
+    # ------------------------------------------------------------ handoff status forms (#164)
+
+    def run_status(self, status: str) -> subprocess.CompletedProcess:
+        self.setup_repo("autonomous", [f"- **Status:** {status}", "- **Done:** a title search finds the page"])
+        return self.run_script("done", "search-titles")
+
+    def test_bare_done_code_waits_for_the_release(self) -> None:
+        result = self.run_status("done_code")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(self.roadmap(), r"\| autonomous \| done_code \(\d{4}-\d{2}-\d{2}; waiting: release\) \|")
+
+    def test_done_code_forms_keep_their_waiting_text(self) -> None:
+        for status in ("done_code (waiting: release)", "done_code (2027-01-01; waiting: release)"):
+            with self.subTest(status=status):
+                self.tearDown()
+                self.setUp()
+                result = self.run_status(status)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertRegex(self.roadmap(), r"\| autonomous \| done_code \([0-9-]+; waiting: release\) \|")
+
+    def test_done_status_is_done(self) -> None:
+        result = self.run_status("done")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("| autonomous | done |", self.roadmap())
+
+    def test_unknown_status_is_refused_not_read_as_done(self) -> None:
+        for status in ("done_code - waiting for release", "dnoe", "released"):
+            with self.subTest(status=status):
+                self.tearDown()
+                self.setUp()
+                result = self.run_status(status)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("`search-titles`", result.stderr)
+                self.assertIn(f"line 12 gives `Status: {status}`", result.stderr)
+                self.assertIn("ready_to_merge", self.roadmap())
+                self.assertNotIn("| autonomous | done", self.roadmap())
+
     def test_verified_closes_a_done_code_row_and_its_old_checks(self) -> None:
         self.setup_repo("manual", ["- **Status:** done_code (waiting: owner check 2.4 on staging)",
                                    "- **Done:** a title search finds the page",

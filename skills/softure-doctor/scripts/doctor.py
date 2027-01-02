@@ -32,6 +32,8 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
   archived-roadmap-open-checks    an archived roadmap with unticked owner decisions or checks (or pre-release
                                   steps, once its release is recorded or a later roadmap was closed)
   queued-roadmap-done             a queued roadmap in foundation/roadmaps/ whose rows are all done
+  queued-roadmap-empty            a queued roadmap with no row and no open owner entry (every item left it);
+                                  `--fix` removes it and its backlog folder when that holds no entry (WORKFLOW §5.1)
   carried-target-settled          a carried row of a live roadmap (`carried (to <roadmap> <ID>, #N)`) whose target
                                   item is done, dropped or in no roadmap at all; it would count as open forever.
                                   `--fix` settles a done or dropped target; a missing one is fixed by hand.
@@ -76,6 +78,9 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
   archive-handoff-missing         `worktree.cloudState` is "action" and an archived change.md whose `roadmap_item`
                                   names a row that is not settled yet has no `## Roadmap handoff`; the roadmap-sync
                                   workflow would leave the row as it is and fail on the main branch after the merge
+  archive-handoff-status          `worktree.cloudState` is "action" and the `## Roadmap handoff` of such an archived
+                                  change.md gives a `Status:` other than `done`, `done_code` or
+                                  `done_code (waiting: <what>)`; the roadmap-sync workflow refuses the item
   roadmap-sync-push               `worktree.syncPush` is not "token" or "deploy-key", or it is "deploy-key" (a main
                                   branch that requires checks) and the sync workflow never reads the secret
                                   ROADMAP_SYNC_DEPLOY_KEY, so its push is refused
@@ -134,7 +139,8 @@ import ci_config  # noqa: E402
 import dependency_audit  # noqa: E402
 from context_state import (  # noqa: E402
     ARCHIVE_ROADMAPS_DIR, CHANGES_DIR, OWNER_SECTION, QUEUED_DIR, RELEASE_SECTION, ROADMAP_PATH, STATE_PATH,
-    TITLE_MAX, WORKFLOW_PATH, FsReader, build_state, carried_rows, carried_unknown_message, frontmatter, has_roadmap_handoff,
+    TITLE_MAX, WORKFLOW_PATH, FsReader, build_state, carried_rows, carried_unknown_message, frontmatter, handoff_status_problems,
+    has_roadmap_handoff, is_empty_queued_roadmap,
     is_idle_placeholder, live_roadmap_files, merge_owner_steps, open_checkboxes, parse_status, pending_release_roadmaps, quiet_broken_pipe, roadmap_rows,
     queued_settled_entries, queued_settled_message, read_workflow, sections, settled_carried_status, synced_by_action,
     staleness,
@@ -626,6 +632,12 @@ def check_queued_and_backlog(reader) -> list[Finding]:
         slug = os.path.basename(path)[len("roadmap-"):-len(".md")]
         queued_slugs.add(slug)
         rows = roadmap_rows(text)
+        if is_empty_queued_roadmap(text):
+            findings.append(Finding("queued-roadmap-empty", path,
+                                    "no item and no open owner entry: every item left it, so it is no waiting "
+                                    "roadmap; remove it (and its empty backlog folder) in the commit that took the "
+                                    "last item, `doctor --fix --write` does it (WORKFLOW §5.1)"))
+            continue
         if rows and all(row["status"] in ("done", "done_code") for row in rows):
             findings.append(Finding("queued-roadmap-done", path,
                                     f"all {len(rows)} rows are done but the roadmap is still queued; "
@@ -818,7 +830,15 @@ def check_archive_handoffs(reader) -> list[Finding]:
                 continue
             change_path = f"{folders[0]}/change.md"
             change = reader.read(change_path)
-            if change is None or frontmatter(change).get("roadmap_item") != row["id"] or has_roadmap_handoff(change):
+            if change is None or frontmatter(change).get("roadmap_item") != row["id"]:
+                continue
+            if has_roadmap_handoff(change):
+                for number, value in handoff_status_problems(change):
+                    findings.append(Finding(
+                        "archive-handoff-status", change_path,
+                        f"{row['id']} ({path}): line {number} gives `Status: {value}`; the roadmap-sync workflow "
+                        "accepts only `done`, `done_code` or `done_code (waiting: <what>)` and refuses this item "
+                        "after the merge; fix the line (WORKFLOW.md §4) before the merge"))
                 continue
             findings.append(Finding(
                 "archive-handoff-missing", change_path,

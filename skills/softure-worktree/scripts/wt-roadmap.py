@@ -143,6 +143,21 @@ FIELD_KEYS = ("owner check", "owner step", "owner step (after release)", "before
 ROADMAP_ITEM_RE = re.compile(r"^roadmap_item:(.*)$", re.MULTILINE)
 ARCHIVED_RE = re.compile(r"^Archived [0-9-]+: (?P<outcome>.+?)\.?$")
 DONE_CODE_RE = re.compile(r"^done_code \((?:[0-9-]+; )?waiting: (?P<waiting>.+)\)$")
+# The `Status:` values a handoff may give (WORKFLOW §4): `done`, a bare `done_code` (waiting for the release, as a
+# handoff without a status line), or `done_code ([<date>; ]waiting: <what>)`. Anything else is refused, never read
+# as `done` (#164). context_state.handoff_status_problems applies the same rule for the doctor.
+HANDOFF_STATUSES = "`done`, `done_code` or `done_code (waiting: <what>)`"
+
+
+def parse_handoff_status(value: str) -> tuple[str, str | None] | None:
+    """(status, waiting) of a handoff's `Status:` value, or None when it is not one of HANDOFF_STATUSES."""
+    value = value.strip().strip("`").strip()
+    if value == "done":
+        return "done", None
+    if value == "done_code":
+        return "done_code", "release"
+    waiting = DONE_CODE_RE.match(value)
+    return ("done_code", waiting["waiting"]) if waiting else None
 OWNER_CHECK_RE = re.compile(r"owner[ -]check", re.IGNORECASE)
 
 
@@ -209,7 +224,7 @@ def read_handoff(repo: str, rev: str, change_id: str) -> dict:
     last: tuple[str, str] | None = None  # the owner line the next field lines belong to
     field: str | None = None
     field_indent = 0
-    for line in text.splitlines():
+    for number, line in enumerate(text.splitlines(), start=1):
         if line.startswith("## "):
             section = line[3:].strip()
             last = None
@@ -240,9 +255,11 @@ def read_handoff(repo: str, rev: str, change_id: str) -> dict:
         last, field = ((key, value) if key in FIELD_KEYS else None), None
         if key == "status":
             handoff["status_given"] = True
-            waiting = DONE_CODE_RE.match(value)
-            handoff["status"] = "done_code" if waiting else "done"
-            handoff["waiting"] = waiting["waiting"] if waiting else None
+            parsed = parse_handoff_status(value)
+            if parsed is None:
+                sys.exit(f"`{change_id}`: {hits[0]}/change.md line {number} gives `Status: {value}` — expected "
+                         f"{HANDOFF_STATUSES}; fix the handoff (nothing is marked done from it)")
+            handoff["status"], handoff["waiting"] = parsed
         elif key == "done":
             handoff["outcome"] = value
         elif key == "owner check":
