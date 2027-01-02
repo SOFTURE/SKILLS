@@ -94,6 +94,9 @@ and as the job summary, so a reader of the forge API sees the codes on the main 
                                   the base tip for `state-written-on-branch`; set `fetch-depth: 2`
   ci-npx-install-scripts          (a note, not a failure) a workflow under .github/workflows/ that fetches a pinned
                                   `@softure-ai/<pkg>@<version>` with npx but without `--ignore-scripts`
+  ci-usage-missing                (a note, not a failure) the project has workflows under .github/workflows/ but
+                                  none runs the weekly CI usage report (`softure-skills ci-usage`, printed by the
+                                  installer; WORKFLOW.md §2, CI minutes)
   owner-entry-put-off             (a note, not a failure) an open owner entry that still carries `(later: #N)`;
                                   a "later" answer moves the item to roadmaps/roadmap-later.md (WORKFLOW.md §8.6)
   owner-entry-incomplete          (a note, not a failure; `--sweep` lists each one) an owner-queue entry without a
@@ -806,6 +809,21 @@ def check_npx_scripts(reader) -> list[Finding]:
     return findings
 
 
+USAGE_COMMAND_RE = re.compile(r"softure-skills\s+ci-usage|ci_usage\.py")
+
+
+def check_ci_usage(reader) -> list[Finding]:
+    """`ci-usage-missing` (a note): the project has GitHub workflows but none runs the weekly CI usage report, so a
+    spike in CI minutes shows up only at the provider's billing alert (WORKFLOW.md §2, CI minutes)."""
+    workflows = [f".github/workflows/{name}" for name, is_dir in reader.listdir(".github/workflows")
+                 if not is_dir and re.search(r"\.ya?ml$", name)]
+    if not workflows or any(USAGE_COMMAND_RE.search(reader.read(path) or "") for path in workflows):
+        return []
+    return [Finding("ci-usage-missing", ".github/workflows",
+                    "no workflow runs `softure-skills ci-usage`: add the weekly CI usage report the installer prints "
+                    "(WORKFLOW.md §2, CI minutes)", severity="note")]
+
+
 def check_archive_handoffs(reader) -> list[Finding]:
     """`archive-handoff-missing`: with cloudState "action", an archived change whose open row the roadmap-sync
     workflow would refuse to settle because its change.md has no `## Roadmap handoff` (WORKFLOW.md §2, §4).
@@ -1162,7 +1180,7 @@ def run_checks(reader, root: str | None = None, baseline: bool = True, strict_st
     for check in (check_main_roadmap, check_archived_changes, check_archived_roadmaps,
                   check_queued_and_backlog, check_change_folders, check_carried_targets, check_queued_settled_entries, check_reused_change_ids, check_roadmap_shape, check_indexes, check_ci,
                   check_owner_step_duplicates, check_put_off_entries, check_incomplete_entries, check_entries_before_items, check_roadmap_sync,
-                  check_archive_handoffs, check_npx_scripts, check_workflow_shape):
+                  check_archive_handoffs, check_npx_scripts, check_ci_usage, check_workflow_shape):
         findings += check(reader)
     findings += check_state(reader, root, strict_state)
     findings += check_state_on_branch(reader, root, base, fetch_base, pull_request)

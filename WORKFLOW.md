@@ -137,6 +137,13 @@ or languages.
                                     // "language" ships even when omitted here
     "allowNonEnglishCode": false    // true only on the owner's explicit word for a codebase that stays non-English
   },
+  "ciUsage": {                      // optional: the weekly CI usage report (`softure-skills ci-usage`, CI minutes below)
+    "monthMinutes": 2000,           // job minutes in a calendar month; the report raises a finding when the month so far,
+                                    // or the month at the last 7 days' pace, passes it; null turns it off
+    "monthCost": null,              // the same for the estimated cost in USD; null (default) = off
+    "rates": {}                     // runner label -> USD per minute, for third-party or self-hosted runners without a
+                                    // published rate, e.g. { "blacksmith-4vcpu-ubuntu-2404": 0.008 }
+  },
   "routines": {                     // optional: state a routine keeps between runs (§13); a fresh session reads it here
     "packageUpdates": {
       "hold": [                     // packages the nightly update leaves alone: until the fix is published (a
@@ -199,6 +206,53 @@ visible on `<main>` between the claim and the merge: the coordinator's thread li
 the gates for changes that touch only documents, and cancel superseded runs (`concurrency`). The one step that
 does run on documentation-only changes is `npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills doctor` (§12): it takes seconds and checks exactly
 the files those changes edit.
+
+#### The weekly CI usage report
+
+A provider's billing alert comes late: after a month rollover one account passed its monthly alert within two days,
+two projects alone at over 3,000 job minutes. The installer prints a `ci-usage` workflow (Mondays and on demand; the
+doctor's `ci-usage-missing` note stays until a workflow runs it). It runs
+`npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills ci-usage --issue` with `actions: read`,
+`contents: read` and `issues: write`, costs about a minute a week, and writes its report to the run's summary:
+
+- job minutes and runs per workflow and per job, for the last 7 days and the month so far (UTC), each job rounded up
+  to whole minutes as GitHub bills it, re-run attempts included;
+- the runner of each job (GitHub-hosted with its size, third-party, self-hosted) and an estimated cost: GitHub's
+  published per-minute rates (standard hosted runners are free on public repositories), `ciUsage.rates` for the rest;
+- the top consumers, each with its likely causes: dependency-bump pull requests, re-runs, no `concurrency` cancel, no
+  dependency cache, no paths filter for `context/`-only and docs-only changes, runners above 2 cores, schedules that
+  fire more than once a day.
+
+Above `ciUsage.monthMinutes` (default 2000) or `ciUsage.monthCost`, for the month so far or at the last 7 days' pace,
+the run is red, logs a warning and opens one issue titled "CI usage above threshold" (a later report comments on it;
+the first report back under the threshold closes it). The report reads the API within a budget (`--max-requests`,
+600 by default, never past the token's remaining limit); older runs beyond it are counted from their run duration
+and marked as estimates. Run it by hand with `npx --no softure-skills ci-usage` (needs `gh` signed in).
+
+#### CI cost defaults
+
+What the report's causes point at, and what a new workflow starts with:
+
+- **Cancel superseded runs.** Every workflow that runs on `pull_request` or `push` gets
+  `concurrency: { group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}, cancel-in-progress: ${{ github.event_name == 'pull_request' }} }`:
+  a new push to a pull request cancels the run it replaces, and `<main>` keeps one run per commit.
+- **Skip the heavy jobs on `context/`-only and docs-only changes.** A workflow-level `paths-ignore` is fine for a job
+  that is not a required check. A required check must still report, or the pull request waits forever: give the
+  workflow a first, cheap job that compares the changed files (`git diff --name-only` against the base, or a
+  paths-filter action pinned to a commit SHA) and put `if: needs.changes.outputs.code == 'true'` on the heavy jobs, so
+  they end as skipped, which satisfies a required check. The `context-doctor` job is the exception: it always runs
+  (§12.2).
+- **Smallest runner by default.** `ubuntu-latest` (2 cores) unless a measured build needs more; a larger runner is a
+  per-job decision with its reason in a comment. Light jobs (labels, notifications, the doctor) can use the 1-core
+  `ubuntu-slim` where the account offers it.
+- **Cache dependencies.** `actions/setup-node` with `cache: npm` (or the pnpm/yarn equivalent), `setup-python` with
+  `cache: pip`, and so on; `npm ci` without a cache downloads everything on every job.
+- **Cheaper dependency bumps.** Group routine updates (Dependabot `groups`, Renovate `groupName` or a schedule) so a
+  week of bumps is one pull request, not ten, and let bump pull requests skip end-to-end and deploy-preview jobs
+  (`if: github.actor != 'dependabot[bot]'` on those jobs, keeping typecheck, lint and unit tests).
+- **Rare schedules.** A scheduled workflow runs at most daily unless it must; every `*/15` cron is close to 3,000 runs
+  a month.
+- **Time limits.** Every job sets `timeout-minutes`, so a hung job stops at minutes, not at GitHub's 6 hours.
 
 ## 3. Artifacts
 
@@ -1183,6 +1237,7 @@ its own `change.md` without touching `state.json`, and stays green.
 | `ci-doctor-trigger` | a workflow's `context-doctor` job does not run on every push to `mainBranch` (no `push` trigger for it, a `paths`/`paths-ignore` filter, an `if:` on the job), so the main branch's head has no check run; never baselined |
 | `ci-doctor-checkout-depth` | `worktree.cloudState: "action"`: the `context-doctor` job's `actions/checkout` fetches one commit (no `fetch-depth`, or 1), so a pull-request run cannot read the base tip `state-written-on-branch` measures against; add `with: fetch-depth: 2` (§12.2) |
 | `ci-npx-install-scripts` | a note, not a failure: a workflow fetches a pinned `@softure-ai/<pkg>@<version>` with npx but without `--ignore-scripts`, so the install scripts of the dependencies npx resolves run in CI |
+| `ci-usage-missing` | a note, not a failure: the project has workflows under `.github/workflows/` but none runs the weekly CI usage report (`softure-skills ci-usage`, §2 CI minutes) |
 | `workflow-shape` | `context/workflow.json` is not a JSON object, or a key the scripts read has the wrong shape: `migrations` must be `null` or `{ "dir", "pattern", "regenerate" }` with a non-empty `dir` (a plain string stops `wt-merge-check` and `wt-status`) |
 
 **Required checks.** `npx --no softure-skills doctor --protection` asks the forge, read-only through `gh`, whether a pull
