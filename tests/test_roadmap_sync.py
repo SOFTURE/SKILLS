@@ -291,6 +291,52 @@ class RoadmapSyncTest(unittest.TestCase):
                       self.git("--git-dir", self.origin, "log", "-1", "--format=%s", "main", cwd=self._tmp.name))
         self.assertRegex(roadmap, r"\| \*\*WK-2\*\* .*\| ready \|")
 
+    # ------------------------------------------------------------ handoff status forms (#164)
+
+    def sync_status(self, status: str) -> tuple[subprocess.CompletedProcess, str]:
+        self.setup_main()
+        self.archive_on_branch("search-titles", "search-titles", ["- **Status:** done"])
+        self.archive_on_branch("export-pages", "export-pages", [f"- **Status:** {status}", "- **Done:** pages export"])
+        self.git("merge", "-q", "--no-ff", "-m", "m1", "search-titles")
+        self.git("merge", "-q", "--no-ff", "-m", "m2", "export-pages")
+        self.git("push", "-q", "origin", "main")
+        result = self.run_py(SCRIPT, "sync", "--push", extra={"GITHUB_ACTIONS": "true"})
+        return result, self.origin_file("context/foundation/roadmap.md")
+
+    def test_sync_reads_a_bare_done_code_as_waiting_for_the_release(self) -> None:
+        result, roadmap = self.sync_status("done_code")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("sync after merge: WK-1 done, WK-2 done_code", result.stdout)
+        self.assertRegex(roadmap, r"\| \*\*WK-2\*\* .*\| done_code \(\d{4}-\d{2}-\d{2}; waiting: release\) \|")
+
+    def test_sync_keeps_the_dated_done_code_form(self) -> None:
+        result, roadmap = self.sync_status("done_code (2027-01-01; waiting: release)")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(roadmap, r"\| \*\*WK-2\*\* .*\| done_code \([0-9-]+; waiting: release\) \|")
+
+    def test_sync_refuses_an_unknown_status_and_settles_the_rest(self) -> None:
+        result, roadmap = self.sync_status("done_code - waiting for release")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("::error title=roadmap-sync::export-pages:", result.stdout)
+        self.assertIn("gives `Status: done_code - waiting for release`", result.stdout)
+        self.assertRegex(roadmap, r"\| \*\*WK-1\*\* .*\| done \|")
+        self.assertRegex(roadmap, r"\| \*\*WK-2\*\* .*\| ready \|")
+
+    def test_doctor_flags_an_unknown_handoff_status_on_the_pull_request(self) -> None:
+        self.setup_main()
+        self.archive_on_branch("export-pages", "export-pages", ["- **Status:** shipped"])
+        self.git("checkout", "-q", "export-pages")
+        result = self.run_py(DOCTOR)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL archive-handoff-status context/archive/2026-01-01-export-pages/change.md: WK-2 "
+                      "(context/foundation/roadmap.md): line 13 gives `Status: shipped`", result.stdout)
+        for status in ("done", "done_code", "done_code (waiting: release)", "done_code (2027-01-01; waiting: x)"):
+            with self.subTest(status=status):
+                self.assertEqual(context_state.handoff_status_problems(
+                    f"## Roadmap handoff\n- **Status:** {status}\n"), [])
+        self.assertEqual(context_state.handoff_status_problems("# x\n## Roadmap handoff\n- Status: released\n"),
+                         [(3, "released")])
+
     # ------------------------------------------------------------ reused change ids (#130)
 
     def add_reused(self, archived: str, open_entry: bool = True) -> subprocess.CompletedProcess:

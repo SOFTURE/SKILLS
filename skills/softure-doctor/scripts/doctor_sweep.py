@@ -114,6 +114,7 @@ SETTLE_OWNER = {
     "roadmap-archived-not-removed": "remove roadmap.md (the close moved it)",
     "roadmap-status-mismatch": "set `status` to match the rows",
     "queued-roadmap-done": "archive the finished queued roadmap to foundation/archive/",
+    "queued-roadmap-empty": "mechanical: `doctor --fix --write` removes it (and its empty backlog folder)",
     "carried-target-settled": "a done or dropped target is mechanical: `doctor --fix --write`; a target no roadmap "
                               "holds: point the row at the item that took the work, or mark it dropped",
     "queued-roadmap-settled-entry": "an entry with a known origin line is mechanical: `doctor --fix --write`; "
@@ -126,6 +127,8 @@ SETTLE_OWNER = {
     "backlog-without-roadmap": "move live entries to a queued roadmap, then remove the folder",
     "archive-handoff-missing": "add the `## Roadmap handoff` section to the archived change.md (WORKFLOW.md §4), "
                                "in the same pull request",
+    "archive-handoff-status": "write the handoff's `Status:` as `done`, `done_code` or `done_code (waiting: <what>)` "
+                              "(WORKFLOW.md §4), in the same pull request",
     "change-id-reused": "give the open change a unique id: rename its folder, its `change_id` and its roadmap row",
     "change-outside-active-roadmap": "`git mv` the folder to the queued roadmap's backlog folder with `status: backlog` "
                                      "(WORKFLOW.md §5.1), or archive it when its work is done",

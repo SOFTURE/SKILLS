@@ -35,6 +35,9 @@ These shapes are mechanical, and only files under `context/` are edited:
                            (`— carried to <queued> — done: #N`) and the entry, with its fields, leaves the queued
                            roadmap; one whose archived line is not found, or a ticked entry without an origin in
                            the later roadmap, is left alone and named (`queued-roadmap-settled-entry`)
+  empty queued roadmap     a queued roadmap with no row and no open owner entry (`queued-roadmap-empty`) is
+                           removed, with the files of its `context/backlog/roadmap-<slug>/` folder when that holds no
+                           entry folder; a backlog folder that still holds entries is left alone and named
   block status             an item block of a live roadmap (roadmap.md, a queued one) whose `- **Status:**`
                            contradicts its at-a-glance row takes the row's status cell (scripts write the row;
                            the block mirrors it, WORKFLOW §5)
@@ -56,7 +59,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from context_state import frontmatter  # noqa: E402
+from context_state import _merge_overrides, frontmatter  # noqa: E402
 
 ARCHIVE_PREFIXES = ("context/archive/", "context/foundation/archive/")
 REMOVED_MARK = "removed in"
@@ -288,6 +291,7 @@ def plan_fixes(reader, root: str | None) -> dict:
         files[missing["path"]] = "\n".join(lines)
         edits.append({"code": "index-missing-file", "path": missing["path"], "line": missing["line"], "what": what})
     _plan_owner_steps(reader, files, edits)
+    _plan_empty_queued(reader, files, edits, skipped)
     _plan_state(reader, files, edits)
     return {"edits": edits, "skipped": skipped, "files": files}
 
@@ -394,10 +398,14 @@ class _Overlay:
         return self.files[rel] if rel in self.files else self.reader.read(rel)
 
     def listdir(self, rel: str) -> list[tuple[str, bool]]:
-        return self.reader.listdir(rel)
+        entries = dict(self.reader.listdir(rel))
+        _merge_overrides(entries, rel, self.files)
+        return sorted(entries.items())
 
     def exists(self, rel: str) -> bool:
-        return rel in self.files or self.reader.exists(rel)
+        if rel in self.files:
+            return self.files[rel] is not None
+        return self.reader.exists(rel)
 
 
 def _plan_carried_targets(reader, files: dict[str, str], edits: list[dict], skipped: list[dict]) -> None:
@@ -435,6 +443,33 @@ def _plan_queued_settled(reader, files: dict[str, str], edits: list[dict], skipp
         edits.append({"code": "queued-roadmap-settled-entry", "path": entry["path"], "line": entry["line"] + 1,
                       "what": f"\"{entry['text']}\" removed; `— {entry['outcome']}` written on its line in "
                               f"{entry['origin_path']}"})
+
+
+def _plan_empty_queued(reader, files: dict[str, str | None], edits: list[dict], skipped: list[dict]) -> None:
+    """A queued roadmap every item left is removed, with its backlog folder when that holds no entry (§5.1)."""
+    import doctor  # noqa: E402
+    from context_state import QUEUED_DIR, is_empty_queued_roadmap
+
+    overlay = _Overlay(reader, files)
+    for name, is_dir in overlay.listdir(QUEUED_DIR):
+        path = f"{QUEUED_DIR}/{name}"
+        if is_dir or not re.match(r"^roadmap-.+\.md$", name) or not is_empty_queued_roadmap(overlay.read(path)):
+            continue
+        files[path] = None
+        edits.append({"code": "queued-roadmap-empty", "path": path,
+                      "what": "removed: no item and no open owner entry left (its history is in the archives)"})
+        backlog = f"{doctor.BACKLOG_DIR}/{name[:-len('.md')]}"
+        entries = overlay.listdir(backlog)
+        if any(is_sub for _, is_sub in entries):
+            skipped.append({"code": "backlog-without-roadmap", "path": f"{backlog}/", "target": backlog,
+                            "why": "the backlog folder still holds entries: move them to a queued roadmap or "
+                                   "archive them, then remove the folder"})
+            continue
+        for entry, _ in entries:
+            files[f"{backlog}/{entry}"] = None
+        if entries:
+            edits.append({"code": "queued-roadmap-empty", "path": f"{backlog}/",
+                          "what": "removed with its empty queued roadmap"})
 
 
 def _plan_block_status(reader, files: dict[str, str], edits: list[dict]) -> None:
@@ -479,5 +514,15 @@ def apply_fixes(root: str, files: dict[str, str]) -> None:
     for rel, text in files.items():
         if not rel.startswith("context/"):
             raise ValueError(f"--fix writes only under context/, not {rel}")
-        with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+        target = os.path.join(root, rel)
+        if text is None:  # a removal: the file, then the backlog folders it leaves empty
+            if os.path.exists(target):
+                os.remove(target)
+            folder = os.path.dirname(target)
+            while folder.startswith(os.path.join(root, "context", "backlog", "")) and os.path.isdir(folder) \
+                    and not os.listdir(folder):
+                os.rmdir(folder)
+                folder = os.path.dirname(folder)
+            continue
+        with open(target, "w", encoding="utf-8") as fh:
             fh.write(text)
