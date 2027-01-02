@@ -18,6 +18,11 @@
 //   softure-skills roadmap-sync [--push]    post-merge step of worktree.cloudState "action": mark merged items done
 //                                           and regenerate context/state.json on the main branch (WORKFLOW.md §2)
 //   softure-skills portfolio [<repo> ...] [--owner] [--json]   read-only table across many repositories
+//   softure-skills ci-usage [--issue] [--json]  CI minutes, runners and estimated cost for the last 7 days and the
+//                                           month so far, top consumers with likely causes; exit 1 above the
+//                                           `ciUsage` threshold (WORKFLOW.md §2, CI minutes)
+//   softure-skills ci-estimate [--roadmap <path>] [--write]   a roadmap's CI minutes and cost from past items;
+//                                           --actual measures the merged ones, --check against the estimate (§5.4)
 //
 // Per-project choices live in context/workflow.json -> "install" (all optional):
 //   "gitignore": false              commit the installed skills instead of ignoring them
@@ -53,6 +58,8 @@ const SUBCOMMANDS = {
   state: [path.join(DOCTOR_SCRIPTS, "context_state.py"), ["write"]],
   portfolio: [path.join(PACKAGE_ROOT, "scripts", "portfolio.py"), []],
   "roadmap-sync": [path.join(WORKTREE_SCRIPTS, "wt-roadmap.py"), [], ["sync"]],
+  "ci-usage": [path.join(DOCTOR_SCRIPTS, "ci_usage.py"), []],
+  "ci-estimate": [path.join(DOCTOR_SCRIPTS, "ci_estimate.py"), []],
 };
 // worktree.cloudState "action": item branches never write roadmap.md or context/state.json; this workflow writes both
 // on the main branch after every merge, one run at a time, so parallel pull requests never conflict on them.
@@ -173,6 +180,41 @@ const CI_WORKFLOW_YAML = (version, branch) => [
   "jobs:",
   CI_JOB_YAML(version),
 ].join("\n");
+// The weekly CI usage report: cheap (one small job a week, read-only API calls), so a spike in CI minutes shows up
+// in days, not at the provider's billing alert. Above the `ciUsage` threshold it opens or updates one issue.
+const USAGE_WORKFLOW_YAML = (version) => [
+  "name: ci-usage",
+  "",
+  "on:",
+  "  schedule:",
+  "    - cron: \"17 6 * * 1\"  # Mondays, 06:17 UTC",
+  "  workflow_dispatch:",
+  "",
+  "permissions:",
+  "  actions: read    # workflow runs and their jobs",
+  "  contents: read   # the workflow files, for the likely causes",
+  "  issues: write    # open, update or close the \"CI usage above threshold\" issue",
+  "",
+  "concurrency:",
+  "  group: ci-usage",
+  "  cancel-in-progress: true",
+  "",
+  "jobs:",
+  "  ci-usage:",
+  "    runs-on: ubuntu-latest",
+  "    timeout-minutes: 10",
+  "    steps:",
+  `      - uses: ${CHECKOUT_ACTION}`,
+  "        with:",
+  "          fetch-depth: 0     # the history finds each roadmap item's merge commit (the CI estimate, §5.4)",
+  "          filter: blob:none  # commits only; file contents come with the sparse checkout",
+  "          sparse-checkout: |",
+  "            .github",
+  "            context",
+  "      - env:",
+  "          GH_TOKEN: ${{ github.token }}",
+  `        run: npx --yes --ignore-scripts --package @softure-ai/skills@${version} softure-skills ci-usage --issue`,
+].join("\n");
 const CI_CONFIG_SCRIPT = path.join(DOCTOR_SCRIPTS, "ci_config.py");
 // Issues with this label carry an owner decision the coordinator acts on (WORKFLOW.md §8.6).
 const COCKPIT_LABEL = {
@@ -273,6 +315,15 @@ function ciTriggerProblems(projectRoot, branch) {
 }
 
 // True when a workflow has a job whose id or `name:` is CI_JOB (the name its check run carries).
+// Whether a workflow under .github/workflows/ runs the weekly CI usage report.
+function usageInCi(projectRoot) {
+  const dir = path.join(projectRoot, ".github", "workflows");
+  if (!fs.existsSync(dir)) return false;
+  return fs.readdirSync(dir)
+    .filter((name) => /\.ya?ml$/.test(name))
+    .some((name) => /softure-skills\s+ci-usage|ci_usage\.py/.test(fs.readFileSync(path.join(dir, name), "utf8")));
+}
+
 function hasCiJob(text) {
   const id = new RegExp(`^\\s+${CI_JOB}:\\s*(#.*)?$`, "m");
   const name = new RegExp(`^\\s+name:\\s*["']?${CI_JOB}["']?\\s*(#.*)?$`, "m");
@@ -494,6 +545,9 @@ function install(options) {
     } else if (push === "deploy-key" && !sync.includes(SYNC_DEPLOY_KEY_SECRET)) {
       console.log(`${prefix} CI: worktree.syncPush is "deploy-key" but the roadmap-sync workflow pushes without the secret ${SYNC_DEPLOY_KEY_SECRET}; replace it with this one (WORKFLOW.md §2):\n${syncYaml()}${keySteps()}`);
     }
+  }
+  if (fs.existsSync(path.join(projectRoot, ".github", "workflows")) && !usageInCi(projectRoot)) {
+    console.log(`${prefix} CI usage: add this workflow under .github/workflows/ for a weekly report (minutes, runners, estimated cost, top consumers; an issue above the \`ciUsage\` threshold, WORKFLOW.md §2 CI minutes):\n${USAGE_WORKFLOW_YAML(PACKAGE.version)}`);
   }
   if (ci === "none") {
     console.log(`${prefix} CI: once \`${CI_LINE}\` exits 0 (rollout: doctor --fix, doctor --sweep; WORKFLOW.md §12.4), add this workflow under .github/workflows/ (or the job to one with the same \`on:\`): it runs on every pull request and every push to ${shownBranch}, documentation-only changes included:\n${CI_WORKFLOW_YAML(PACKAGE.version, shownBranch)}`);

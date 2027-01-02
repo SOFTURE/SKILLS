@@ -79,7 +79,7 @@ class LaterAnswerTest(unittest.TestCase):
         queue = self.queue()
         self.assertFalse(any(entry["item"] in ("PY-1", "LT-1") for entry in queue), queue)
         code, report = self.project.doctor()
-        notes = [note for note in report["notes"] if note["code"] != "owner-entry-incomplete"]
+        notes = [note for note in report["notes"] if note["code"] not in ("owner-entry-incomplete", "roadmap-ci-estimate-missing")]
         self.assertEqual((code, report["failures"], notes), (0, [], []), report)
 
     def test_an_entry_kept_open_with_later_is_noted(self) -> None:
@@ -89,7 +89,7 @@ class LaterAnswerTest(unittest.TestCase):
         self.project.state("write")
         code, report = self.project.doctor()
         self.assertEqual(code, 0, report)
-        notes = [note for note in report["notes"] if note["code"] != "owner-entry-incomplete"]
+        notes = [note for note in report["notes"] if note["code"] not in ("owner-entry-incomplete", "roadmap-ci-estimate-missing")]
         self.assertEqual([(note["code"], note["path"]) for note in notes], [("owner-entry-put-off", PAYMENTS)])
         self.assertIn("roadmap-later.md", notes[0]["message"])
 

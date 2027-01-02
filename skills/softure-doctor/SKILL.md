@@ -11,7 +11,7 @@ description: >
   agent settles to zero. Use in CI, before an archive or roadmap commit, or when the user says
   "check the context", "run the doctor", "what waits for me", "refresh the state", "clean up the
   history", "sweep the doctor to zero".
-argument-hint: "[doctor [--fix [--write] | --sweep | --baseline | --protection | --audit] | state write|print|check] [--root <dir>] [--json] [--staged] [--base <ref>]"
+argument-hint: "[doctor [--fix [--write] | --sweep | --baseline | --protection | --audit | --ci-cost] | state write|print|check] [--root <dir>] [--json] [--staged] [--base <ref>]"
 allowed-tools:
   - Read
   - Bash
@@ -30,6 +30,8 @@ backlog), §5.2 (closing a roadmap), §6 (Progress). Two scripts next to this fi
 | `python3 <S>/doctor.py --sweep [--json]` | every remaining failure as a worklist entry with evidence pointers; read-only |
 | `python3 <S>/doctor.py --baseline` | last resort only: accept today's failures in `context/doctor-baseline.json`; it only shrinks |
 | `python3 <S>/doctor.py --protection [--json]` | asks the forge (`gh`, read-only) whether the main branch requires every pull-request CI job before a merge, administrators included (`FAIL main-checks-not-required` per gap); exit 75 when it cannot tell. Same as `npx --no softure-skills doctor --protection` |
+| `python3 <S>/doctor.py --ci-cost` | asks the forge (`gh`, read-only) how many CI job minutes the active roadmap's merged items used, against its `ci_estimate` (`FAIL roadmap-ci-over-estimate`); exit 75 when it cannot tell (no forge, no estimate). Same as `npx --no softure-skills doctor --ci-cost`; `ci_estimate.py` also estimates a roadmap (`--write`) and measures one (`--actual --write`, WORKFLOW §5.4) |
+| `python3 <S>/ci_usage.py [--issue] [--json]` | the weekly CI usage report (WORKFLOW §2, CI minutes): minutes, runners, estimated cost, top consumers with likely causes, the active roadmap against its estimate; exit 1 above the `ciUsage` threshold. Same as `npx --no softure-skills ci-usage` |
 | `python3 <S>/doctor.py --audit [--json]` | asks the registry (`npm audit --audit-level=high`) for high or critical advisories in any dependency, not only `@softure-ai/*` (`FAIL dependency-advisory <lockfile>: <package> <severity> …; fix: <how>` per package); exit 75 when it cannot tell (no npm lockfile, the registry unreachable). Same as `npx --no softure-skills doctor --audit` |
 | `python3 <S>/context_state.py write` | regenerate `context/state.json` from the working tree |
 | `python3 <S>/context_state.py write --staged` | regenerate it from what is staged, and stage it (use right before a commit); with `worktree.cloudState: "action"` it writes nothing and says so (the roadmap-sync workflow writes the file on the main branch) |
@@ -98,6 +100,9 @@ Each problem is one line `FAIL <code> <path>: <what>`. Fix the file it names, ne
 | `owner-entry-incomplete` | a note, not a failure: an open owner entry without a title, `why`, `steps` or `answers` (WORKFLOW §12.1.1), so an aggregator can only show it as a paragraph. `--sweep` lists each one under `incomplete`; complete them as below ("Complete the owner entries") |
 | `owner-entry-before-item` | a note, not a failure (autonomous mode only): an open owner entry names roadmap items that are not merged yet, so `state.json` lists it under `owner_queue_pending` (WORKFLOW §12.1). If the run can do the check after the deploy, move it into the item's done-when or plan and drop the entry; keep only a paid call, a secret or account, or a reserved taste call. An `owner step (after release):` is never noted: it waits for the release by design. Never hand-write a release entry: the `done_code` rows are status (`release_pending`) |
 | `ci-npx-install-scripts` | a note, not a failure: a workflow fetches a pinned `@softure-ai/<pkg>@<version>` with npx but without `--ignore-scripts`, so the install scripts of the dependencies npx resolves run in CI. Write `npx --yes --ignore-scripts --package …`, the form the installer prints |
+| `ci-usage-missing` | a note, not a failure: the project has workflows under `.github/workflows/` but none runs the weekly CI usage report (`softure-skills ci-usage`, §2 CI minutes). Add the `ci-usage` workflow the installer prints |
+| `roadmap-ci-estimate-missing` | a note, not a failure: a queued roadmap (not the later one) has no `ci_estimate` in its frontmatter, so the start word comes without its CI minutes and cost (§5.4). Run `npx --no softure-skills ci-estimate --roadmap <path> --write` |
+| `roadmap-ci-over-estimate` | only with `--ci-cost` (asks the forge through `gh`; exit 75 when it cannot tell): the active roadmap's merged items used more CI job minutes than its `ci_estimate` range allows, plus `ciUsage.estimateMargin` (default 25%). The weekly `ci-usage` report runs the same check |
 | `owner-entry-put-off` | a note, not a failure: an open `## Owner decisions and checks` entry that still carries `(later: #N)` (the settle shape before 0.37.0). Move the item to `roadmaps/roadmap-later.md` under a new ID and tick the entry `— later: #N → <new ID>` (WORKFLOW §8.6) |
 
 ## Mechanical repairs: `--fix`

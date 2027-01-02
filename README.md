@@ -102,6 +102,21 @@ usually fails on history. Put it right, in this order, one pass per repository:
 the history sweep at once: it accepts today's failures in `context/doctor-baseline.json`, the check
 then fails on anything new, and the file only shrinks. The recommended path is the sweep to zero.
 
+## CI usage
+
+The installer also prints a `ci-usage` workflow: every Monday (and on demand) it reports the project's GitHub
+Actions minutes and runs per workflow and job for the last 7 days and the month so far, the runners with their
+size and an estimated cost, and the top consumers with their likely causes. Above the threshold in
+`context/workflow.json` → `ciUsage` (default 2000 job minutes a month, also at the last 7 days' pace) the run is red
+and it opens or updates one "CI usage above threshold" issue. Run it by hand with `npx --no softure-skills ci-usage`.
+The CI cost defaults the causes point at (cancel superseded runs, skip heavy jobs on `context/`-only changes, the
+smallest runner, caches, grouped dependency bumps) are in WORKFLOW §2, CI minutes.
+
+Every roadmap also carries a CI estimate (`ci_estimate` in its frontmatter, `CI estimate` per item) from the
+project's past items, written by `npx --no softure-skills ci-estimate --roadmap <path> --write` when the roadmap is
+recorded, queued or promoted; the start question states it, the weekly report checks the active roadmap against it,
+and `--close` records the actual in a `## CI cost` table (WORKFLOW §5.4).
+
 ## Many projects at once
 
 `softure-skills portfolio` (run as `npx --yes --ignore-scripts --package @softure-ai/skills@<version> softure-skills portfolio`, since it

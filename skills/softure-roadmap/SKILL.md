@@ -94,10 +94,13 @@ Read the PRD in full, not in excerpts.
   A row whose work moves to another item under a new ID ends `carried (to <roadmap> <new ID>, #N)`, the roadmap
   relative to `context/foundation/`: it is not open work, and `wt-roadmap.py` (`done`, `released`, `sync`) settles
   it to `done (in <roadmap> <ID>, #N)` once the target is done (WORKFLOW §5.3).
+  After the move, measure what the roadmap used: `npx --no softure-skills ci-estimate --actual --roadmap
+  <archived path> --write` (WORKFLOW §5.4) writes `ci_actual` and the `## CI cost` table into the archived file;
+  without a forge (no `gh`, exit 75) name it in the report and close anyway.
   Then write `## Summary` (`| ID | Item | What changed | Merge |`, the merge SHA from
   `git log --merges --grep "<change-id>"` on `<main>`, plus the integration line), move the file to
   `foundation/archive/<YYYY-MM-DD>-roadmap.md`, clean up the promoted roadmap's backlog folder and
-  index row, run step 15 (state and doctor), and commit. A `## Summary` row never holds a placeholder
+  index row, run step 16 (state and doctor), and commit. A `## Summary` row never holds a placeholder
   ("merge SHA after the PR", "this PR"): the close runs on `<main>` after the merges, so every SHA is
   known; a carried or dropped row has `—`. With `integration.coveredByRelease` and "Release: at the end" the close does not
   wait for the release: the integration line reads `covered by the release on <sha> (coveredByRelease)`
@@ -278,7 +281,14 @@ Overwriting a roadmap without archiving it is never an option. In `--auto`: revi
     (`--no-open-changes`, recorded in the handoff); never skip it on your own, not even in `--auto`.
     `--open-changes` is still accepted and changes nothing.
 
-15. **State and doctor, before every commit of this skill** (record, `--revise`, `--queue`,
+15. **CI estimate, before the commit of record, `--queue`, `--promote` and a `--revise` that adds items**
+    (WORKFLOW §5.4). Run `npx --no softure-skills ci-estimate --roadmap <the roadmap's path> --write`: it writes
+    `ci_estimate` into the frontmatter and `- **CI estimate:**` into every open item block, from this project's past
+    items. Put the range into the handoff, and into the start question when the roadmap waits for the owner's word
+    ("Start roadmap <slug>? CI estimate: <low>-<high> min, $<low>-<high>"). Without a forge (exit 75) write
+    `ci_estimate: "unknown; not measured (<why>)"` by hand, so the start word still says it.
+
+16. **State and doctor, before every commit of this skill** (record, `--revise`, `--queue`,
     `--promote`, `--close`; WORKFLOW §12). Stage the files, run
     `python3 .claude/skills/softure-doctor/scripts/context_state.py write --staged` (it reads the
     index and stages `context/state.json`, so it rides in the same commit; with `worktree.cloudState: "action"`
